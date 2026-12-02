@@ -1,8 +1,10 @@
 import { streamText, stepCountIs } from "ai";
-import { emit, heartbeat, updateSession, getTarget, getWorldModel, similarExperiences, metric, recordExperience, type Session } from "./db.js";
+import { emit, heartbeat, updateSession, getTarget, getWorldModel, similarExperiences, metric, recordExperience, sessionStatus, acknowledgeSessionStop, type Session } from "./db.js";
 import { pickProvider } from "./llm.js";
 import { buildTools, closeBrowser } from "./tools/index.js";
 import { closeOracleBrowser } from "./oracles.js";
+import { managedSession } from "./session-lifecycle.js";
+import { checkCancellation } from "./cancellation.js";
 
 const SYSTEM_PROMPT = `You are CyberScope Operator, an autonomous VAPT agent modeled on XBOW / Mythos.
 
@@ -25,7 +27,24 @@ RULES:
 `;
 
 export async function runSession(session: Session) {
+  await managedSession({
+    readStatus: () => sessionStatus(session.id),
+    fail: async (message) => {
+      await updateSession(session.id, { status: "failed", error_message: message, completed_at: new Date().toISOString() });
+      await emit(session.id, session.target_id, "error", { msg: message });
+    },
+    heartbeat: () => heartbeat(session.id),
+    cleanup: async () => { await Promise.all([closeBrowser(), closeOracleBrowser()]); },
+    acknowledgeStop: () => acknowledgeSessionStop(session.id),
+  }, (signal) => executeSession(session, signal));
+}
+
+async function executeSession(session: Session, signal: AbortSignal) {
+  checkCancellation();
+  // Initialize providers inside managedSession, before any planner request.
+  const model = pickProvider(session.provider, session.model);
   const target = await getTarget(session.target_id);
+  checkCancellation();
   if (!target) {
     await updateSession(session.id, { status: "failed", error_message: "target not found", completed_at: new Date().toISOString() });
     return;
@@ -33,7 +52,6 @@ export async function runSession(session: Session) {
 
   const worldModel = await getWorldModel(session.target_id);
   const goal = session.goal ?? `Perform a full VAPT scan of ${target.domain || target.url || target.name}. Find and prove real vulnerabilities across OWASP A01-A10.`;
-  const model = pickProvider(session.provider, session.model);
 
   // ---- Mythos L2/L5: pull prior experiences to seed the planner ----
   const techTags: string[] = Array.isArray(target.tech_stack) ? target.tech_stack
@@ -47,6 +65,7 @@ export async function runSession(session: Session) {
   try {
     const pr = await streamText({
       model,
+      abortSignal: signal,
       system: "You are the PLANNER for a VAPT agent. Output a numbered list (max 8) of concrete, testable sub-goals ranked by ROI. Each sub-goal: one line goal + one line success criterion (how the oracle will prove it). Bias toward vuln classes previously CONFIRMED on similar tech; deprioritize classes marked DEAD_END unless a new endpoint pattern justifies retry. No prose before/after.",
       prompt: `TARGET: ${JSON.stringify({ domain: target.domain, url: target.url, tech: techTags })}
 WORLD MODEL: ${JSON.stringify(worldModel).slice(0, 1500)}
@@ -56,10 +75,12 @@ PRIOR EXPERIENCES (top 10): ${JSON.stringify(priorExperiences.slice(0, 10))}
 GOAL: ${goal}`,
     });
     for await (const chunk of pr.fullStream) {
+      checkCancellation();
       if (chunk.type === "error") throw chunk.error;
     }
     planText = await pr.text;
   } catch (e: any) {
+    checkCancellation();
     if ([401, 402, 403, 404].includes(Number(e?.statusCode))) {
       const msg = String(e?.message ?? e);
       await emit(session.id, session.target_id, "error", { msg });
@@ -84,11 +105,11 @@ GOAL: ${goal}`,
   const startTs = Date.now();
   let stepCount = 0;
   const toolCounts: Record<string, number> = {};
-  const hb = setInterval(() => heartbeat(session.id).catch(() => {}), 15000);
 
   try {
     const result = streamText({
       model,
+      abortSignal: signal,
       system: SYSTEM_PROMPT,
       messages: [{
         role: "user",
@@ -115,6 +136,7 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
       tools,
       stopWhen: stepCountIs(200),
       onStepFinish: async ({ toolCalls, toolResults, text, usage }: any) => {
+        checkCancellation();
         stepCount += 1;
         const stepStart = Date.now();
         if (text) await emit(session.id, session.target_id, "thought", { text }, stepCount);
@@ -148,6 +170,7 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
     });
 
     for await (const chunk of result.fullStream) {
+      checkCancellation();
       if (chunk.type === "error") throw chunk.error;
     }
     const finalText = await result.text;
@@ -162,10 +185,12 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
         .limit(30);
       const cr = streamText({
         model,
+        abortSignal: signal,
         system: "You are the CRITIC. Compare the plan's sub-goals against confirmed findings. For each sub-goal: state COVERED / PARTIAL / MISSED with one-line justification. End with 2 concrete next-session recommendations. Terse.",
         prompt: `PLAN:\n${planText}\n\nFINDINGS (recent):\n${JSON.stringify(findings ?? [], null, 2)}\n\nAGENT FINAL SUMMARY:\n${finalText.slice(0, 1500)}`,
       });
       for await (const chunk of cr.fullStream) {
+        checkCancellation();
         if (chunk.type === "error") throw chunk.error;
       }
       const critique = await cr.text;
@@ -189,6 +214,7 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
         : 1;
       await metric(session.id, session.target_id, "plan_coverage", coverage);
     } catch (e: any) {
+      checkCancellation();
       await emit(session.id, session.target_id, "critique", { stage: "post_session", error: String(e?.message ?? e) }, stepCount);
     }
 
@@ -199,9 +225,11 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
       await metric(session.id, session.target_id, "tool_totals", n, { tool });
     }
 
+    checkCancellation();
     await emit(session.id, session.target_id, "decision", { msg: "session complete", final: finalText.slice(0, 2000), tool_counts: toolCounts }, stepCount);
     await updateSession(session.id, { status: "completed", completed_at: new Date().toISOString(), steps_taken: stepCount });
   } catch (err: any) {
+    checkCancellation();
     const msg = String(err?.message ?? err);
     await emit(session.id, session.target_id, "error", { msg }, stepCount);
     await metric(session.id, session.target_id, "session_errors", 1, { msg: msg.slice(0, 200) });
@@ -211,8 +239,6 @@ For each sub-goal: recall (experiences.similar / notes.search) â†’ hypothesize â
       completed_at: new Date().toISOString(),
       steps_taken: stepCount,
     });
-  } finally {
-    clearInterval(hb);
   }
 }
 

@@ -1,4 +1,4 @@
-import { claimSession } from "./db.js";
+import { claimSession, updateSession, acknowledgeSessionStop, type Session } from "./db.js";
 import { runSession, closeBrowser } from "./operator.js";
 
 const HOST = process.env.RUNTIME_HOST_ID ?? `host-${Math.random().toString(36).slice(2, 8)}`;
@@ -12,17 +12,28 @@ console.log(`[runtime] starting host=${HOST} poll=${POLL}ms`);
 
 async function loop() {
   while (!shuttingDown) {
+    let claimed: Session | null = null;
     try {
       const s = await claimSession(HOST);
       if (!s) {
         await sleep(POLL);
         continue;
       }
+      claimed = s;
       console.log(`[runtime] claimed session ${s.id} for target ${s.target_id}`);
       await runSession(s);
       console.log(`[runtime] finished session ${s.id}`);
     } catch (e) {
       console.error("[runtime] loop error:", e);
+      if (claimed) {
+        try {
+          await updateSession(claimed.id, { status: "failed", error_message: String(e), completed_at: new Date().toISOString() });
+          await closeBrowser();
+          await acknowledgeSessionStop(claimed.id);
+        } catch (persistError) {
+          console.error("[runtime] failed to persist session failure:", persistError);
+        }
+      }
       await sleep(POLL);
     }
   }

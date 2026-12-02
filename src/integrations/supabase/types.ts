@@ -348,6 +348,7 @@ export type Database = {
           provider: string
           runtime_host: string | null
           runtime_pid: string | null
+          runtime_stopped_at: string | null
           started_at: string | null
           status: string
           steps_taken: number
@@ -371,6 +372,7 @@ export type Database = {
           provider?: string
           runtime_host?: string | null
           runtime_pid?: string | null
+          runtime_stopped_at?: string | null
           started_at?: string | null
           status?: string
           steps_taken?: number
@@ -393,6 +395,7 @@ export type Database = {
           provider?: string
           runtime_host?: string | null
           runtime_pid?: string | null
+          runtime_stopped_at?: string | null
           started_at?: string | null
           status?: string
           steps_taken?: number
@@ -3975,6 +3978,7 @@ export type Database = {
           provider: string
           runtime_host: string | null
           runtime_pid: string | null
+          runtime_stopped_at: string | null
           started_at: string | null
           status: string
           steps_taken: number

@@ -17,6 +17,7 @@ async function call(body: Record<string, unknown>): Promise<{ data: any; error: 
       method: "POST",
       headers: { "Content-Type": "application/json", "x-runtime-secret": SECRET },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { data: null, error: { message: j.error ?? `gateway HTTP ${r.status}` } };
@@ -152,11 +153,25 @@ export async function logToolInvocation(row: {
 }
 
 export async function updateSession(id: string, patch: Record<string, unknown>) {
-  await db.from("agent_sessions").update(patch).eq("id", id);
+  const { error } = await db.from("agent_sessions").update(patch).eq("id", id).eq("status", "running");
+  if (error) throw new Error(error.message);
+}
+
+export async function sessionStatus(id: string): Promise<string> {
+  const { data, error } = await db.from("agent_sessions").select("status").eq("id", id).single();
+  if (error || !data) throw new Error(error?.message ?? "session_not_found");
+  return data.status;
+}
+
+export async function acknowledgeSessionStop(id: string) {
+  const { error } = await db.from("agent_sessions")
+    .update({ runtime_stopped_at: new Date().toISOString() }).eq("id", id)
+    .in("status", ["aborted", "failed", "completed"]);
+  if (error) throw new Error(error.message);
 }
 
 export async function heartbeat(id: string) {
-  await db.from("agent_sessions").update({ last_heartbeat: new Date().toISOString() }).eq("id", id);
+  await updateSession(id, { last_heartbeat: new Date().toISOString() });
 }
 
 export async function getTarget(id: string) {

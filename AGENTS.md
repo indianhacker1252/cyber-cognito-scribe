@@ -6,3 +6,4 @@
 - **Preserve workload-tier model selection and provider fallback routing during model maintenance.** Migrate only catalog-confirmed deprecated Gateway selections; keep direct-provider choices separate to avoid changing unrelated request contracts.
 - **Runtime is a long-lived daemon** (runtime/, Docker), one process per target, claiming `agent_sessions` rows via `FOR UPDATE SKIP LOCKED`; edge functions stay for short jobs.
 - **Runtime Lovable AI uses the shared-secret runtime-gateway streaming proxy**, never a managed AI key on the VPS; restore upstream errors at the SDK boundary so rejected requests cannot appear as completed scans.
+- **Run all agent setup and execution inside the managed session lifecycle.** Its session-scoped signal covers AI, tools, HTTP, oracles, browsers, and subprocesses; running-only updates preserve Abort, and cleanup acknowledgement prevents overlapping replacement sessions.

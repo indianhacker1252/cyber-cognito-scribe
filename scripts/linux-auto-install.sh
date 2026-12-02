@@ -117,40 +117,78 @@ install_local_agent() {
 
   local ENV_FILE="$RUNTIME_DIR/.env"
   if [[ ! -f "$ENV_FILE" ]]; then
-    green "Configuring runtime/.env — paste the values from Lovable → Project Settings."
-    read -rp "SUPABASE_URL (https://xxxx.supabase.co): " SB_URL
-    read -rp "SUPABASE_SERVICE_ROLE_KEY: " SB_SRK
-    read -rp "LOVABLE_API_KEY (optional, enter to skip): " LOV_KEY
-    read -rp "OPENAI_API_KEY (optional): " OAI_KEY
-    read -rp "GEMINI_API_KEY (optional): " GEM_KEY
-    cat > "$ENV_FILE" <<EOF
-SUPABASE_URL=${SB_URL}
-SUPABASE_SERVICE_ROLE_KEY=${SB_SRK}
-LOVABLE_API_KEY=${LOV_KEY}
-OPENAI_API_KEY=${OAI_KEY}
-GEMINI_API_KEY=${GEM_KEY}
+    ( umask 077; cat > "$ENV_FILE" <<EOF
 RUNTIME_HOST_ID=$(hostname)-$(openssl rand -hex 3)
 POLL_INTERVAL_MS=3000
 EOF
-    green "Wrote $ENV_FILE"
+    )
+    green "Configuring the hosted backend connection and shared runtime secret."
+    ensure_runtime_value "$ENV_FILE" SUPABASE_URL "Hosted backend address (https://…): " || return 1
+    ensure_runtime_value "$ENV_FILE" RUNTIME_SECRET "RUNTIME_SECRET (from Cloud secrets): " secret || return 1
+    local OAI_KEY GEM_KEY
+    read -rsp "OPENAI_API_KEY (optional, Enter to skip): " OAI_KEY || true; printf '\n'
+    read -rsp "GEMINI_API_KEY (optional, Enter to skip): " GEM_KEY || true; printf '\n'
+    printf 'OPENAI_API_KEY=%s\nGEMINI_API_KEY=%s\n' "$OAI_KEY" "$GEM_KEY" >> "$ENV_FILE"
   else
     green "Reusing existing $ENV_FILE"
+    ensure_runtime_value "$ENV_FILE" SUPABASE_URL "Hosted backend address (https://…): " || return 1
+    ensure_runtime_value "$ENV_FILE" RUNTIME_SECRET "Missing RUNTIME_SECRET (from Cloud secrets): " secret || return 1
   fi
+  chmod 600 "$ENV_FILE"
 
   local REPLICAS=1
   yellow "How many parallel agent workers to run? [1]: "
   read -r REPLICAS || true
   REPLICAS="${REPLICAS:-1}"
 
-  ( cd "$RUNTIME_DIR" && \
-    if docker compose version >/dev/null 2>&1; then
-      sudo_cmd docker compose up -d --build --scale agent="$REPLICAS"
-    else
-      sudo_cmd docker-compose up -d --build --scale agent="$REPLICAS"
-    fi )
+  [[ "$REPLICAS" =~ ^[1-9][0-9]*$ ]] || { warn "Worker count must be a positive integer."; return 1; }
+  local -a COMPOSE=(docker compose)
+  docker compose version >/dev/null 2>&1 || COMPOSE=(docker-compose)
+  (
+    cd "$RUNTIME_DIR"
+    sudo_cmd "${COMPOSE[@]}" build agent || exit 1
+    # Verify required settings and gateway access without claiming a scan.
+    sudo_cmd "${COMPOSE[@]}" run --rm --no-deps agent node --import tsx -e '
+      import("./src/db.ts").then(async ({db}) => {
+        const {error} = await db.from("agent_sessions").select("id").limit(1);
+        if (error) throw new Error(error.message);
+      }).catch(e => { console.error("Runtime connection check failed:", e.message); process.exit(1); });
+    ' || exit 1
+    sudo_cmd "${COMPOSE[@]}" up -d --scale agent="$REPLICAS" || exit 1
+    # Detached Compose success alone does not mean the process stays alive.
+    local ids id state pass
+    for pass in 1 2 3; do
+      sleep 2
+      ids="$(sudo_cmd "${COMPOSE[@]}" ps -a -q agent)" || exit 1
+      [[ -n "$ids" ]] || { warn "No agent containers started."; exit 1; }
+      for id in $ids; do
+        state="$(sudo_cmd docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$id")" || exit 1
+        [[ "$state" == "running 0" ]] || { warn "Agent exited or restarted. Check its logs before retrying."; exit 1; }
+      done
+    done
+  ) || { warn "Runtime startup failed; no successful start was confirmed."; return 1; }
 
   green "Local agent runtime is up. It will poll agent_sessions and pick up queued scans within ~3s."
   green "Logs:  cd $RUNTIME_DIR && sudo docker compose logs -f agent"
+}
+
+ensure_runtime_value() {
+  local file="$1" key="$2" prompt="$3" mode="${4:-plain}" value
+  value="$(awk -v key="$key" 'index($0,key "=")==1 { print substr($0,length(key)+2); exit }' "$file")"
+  value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
+  if [[ -n "$value" && "$value" != \#* ]]; then return 0; fi
+  if [[ "$mode" == secret ]]; then read -rsp "$prompt" value || return 1; printf '\n';
+  else read -rp "$prompt" value || return 1; fi
+  [[ -n "${value//[[:space:]]/}" ]] || { warn "$key is required."; return 1; }
+  [[ "$key" != SUPABASE_URL || "$value" == https://* ]] || { warn "Backend address must start with https://."; return 1; }
+  # Avoid interpreting .env as shell code and never put secrets in command arguments.
+  local tmp
+  tmp="$(mktemp)" || return 1
+  chmod 600 "$tmp"
+  awk -v key="$key" 'index($0,key "=")!=1' "$file" > "$tmp"
+  cat "$tmp" > "$file"; rm -f "$tmp"
+  printf '%s=%s\n' "$key" "$value" >> "$file"
+  chmod 600 "$file"
 }
 
 install_ollama() {
@@ -273,4 +311,4 @@ main() {
   green "Then in the app: open a target → Start Agent Scan — the local runtime will claim it."
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

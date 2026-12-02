@@ -81,16 +81,21 @@ export function ScanControl({ targetId, targetDomain }: { targetId: string; targ
       return data;
     },
     onSuccess: (r: any) => {
-      toast.success(`Aborted: ${r?.jobs_cancelled ?? 0} jobs cancelled, ${r?.phases_reset ?? 0} phases reset`);
+      toast.success(`Abort requested: ${r?.jobs_cancelled ?? 0} jobs, ${r?.phases_reset ?? 0} phases, ${r?.agents_aborted ?? 0} agents`, {
+        description: r?.agents_stopping ? "Waiting for the agent to stop its active tasks." : undefined,
+      });
       qc.invalidateQueries({ queryKey: ["phase-state", targetId] });
       qc.invalidateQueries({ queryKey: ["job-counts", targetId] });
+      qc.invalidateQueries({ queryKey: ["agent-sessions", targetId] });
     },
     onError: (e: any) => toast.error(`Abort failed: ${e.message}`),
   });
 
   const restartScan = useMutation({
     mutationFn: async () => {
-      await supabase.rpc("abort_target_scan" as any, { _target_id: targetId });
+      const { data: aborted, error: abortError } = await supabase.rpc("abort_target_scan" as any, { _target_id: targetId });
+      if (abortError) throw abortError;
+      if ((aborted as any)?.agents_stopping) throw new Error("Agent is still stopping; wait before restarting");
       const { error } = await supabase.functions.invoke("recon-engine", { body: { targetId } });
       if (error && !/timeout|failed to fetch/i.test(error.message)) throw error;
     },
@@ -134,7 +139,7 @@ export function ScanControl({ targetId, targetDomain }: { targetId: string; targ
           <Button
             size="sm" variant="outline"
             className="h-7 text-[10px] gap-1 border-destructive/30 text-destructive hover:bg-destructive/10"
-            onClick={() => { if (confirm("Abort all running/queued jobs for this target?")) abortScan.mutate(); }}
+            onClick={() => { if (confirm("Abort all running/queued jobs and agent sessions for this target?")) abortScan.mutate(); }}
             disabled={busy}
           >
             <Square className="h-3 w-3" /> Abort

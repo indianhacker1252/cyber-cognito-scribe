@@ -2,26 +2,27 @@
 // Every oracle returns { ok, reason, details }. Runtime rejects findings whose oracle returns ok:false.
 import { request } from "undici";
 import { chromium, type Browser } from "playwright";
+import { requestSignal, checkCancellation, closeOnAbort } from "./cancellation.js";
 
 let _b: Browser | null = null;
 async function getBrowser() {
+  checkCancellation();
   if (!_b) _b = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-  return _b;
+  return closeOnAbort(_b);
 }
 export async function closeOracleBrowser() { if (_b) { await _b.close(); _b = null; } }
 
 export type OracleResult = { ok: boolean; reason: string; details?: Record<string, unknown> };
 
 const timedGet = async (url: string, timeout = 12_000, headers: Record<string,string> = {}) => {
+  const signal = requestSignal(timeout);
   const t0 = Date.now();
   try {
-    const ac = new AbortController();
-    const to = setTimeout(() => ac.abort(), timeout);
-    const r = await request(url, { signal: ac.signal, maxRedirections: 0, headers });
+    const r = await request(url, { signal, maxRedirections: 0, headers });
     const body = await r.body.text();
-    clearTimeout(to);
     return { status: r.statusCode, body, ms: Date.now() - t0, headers: r.headers };
   } catch (e: any) {
+    checkCancellation();
     return { status: 0, body: "", ms: Date.now() - t0, error: String(e?.message ?? e), headers: {} as any };
   }
 };
@@ -175,6 +176,7 @@ export async function runOracle(
   affectedUrl: string,
   evidence: Record<string, any>,
 ): Promise<OracleResult> {
+  checkCancellation();
   const cls = vulnClass.toLowerCase();
   const oob = process.env.INTERACTSH_URL || "";
   try {
@@ -214,6 +216,7 @@ export async function runOracle(
     // Nuclei / third-party — accept as-is but flag.
     return { ok: true, reason: `no oracle for '${cls}', accepted (mark 'suspected')` };
   } catch (e: any) {
+    checkCancellation();
     return { ok: false, reason: `oracle threw: ${String(e?.message ?? e)}` };
   }
 }

@@ -28,15 +28,21 @@ Deno.serve(async (req) => {
     });
     const { data: userData } = await userClient.auth.getUser();
     const userId = userData?.user?.id ?? null;
+    if (!userId) return json({ error: "invalid_authorization" }, 401);
+    // Target permissions are enforced by the existing authenticated read policy.
+    const { data: target, error: targetError } = await userClient.from("target_workspaces")
+      .select("id").eq("id", parsed.data.target_id).maybeSingle();
+    if (targetError || !target) return json({ error: "target_not_authorized" }, 403);
 
     // Refuse if a session is already running/queued for this target
     const { data: existing } = await admin
       .from("agent_sessions")
-      .select("id,status")
+      .select("id,status,runtime_stopped_at")
       .eq("target_id", parsed.data.target_id)
-      .in("status", ["queued", "running"])
+      .or("status.in.(queued,running),and(status.eq.aborted,runtime_stopped_at.is.null)")
+      .limit(1)
       .maybeSingle();
-    if (existing) return json({ error: "session_already_active", session_id: existing.id }, 409);
+    if (existing) return json({ error: existing.status === "aborted" ? "agent_still_stopping" : "session_already_active", session_id: existing.id }, 409);
 
     const { data, error } = await admin.from("agent_sessions").insert({
       target_id: parsed.data.target_id,
@@ -60,9 +66,9 @@ Deno.serve(async (req) => {
   }
 });
 
-function json(body: unknown, status = 200) {
+function json(body: unknown, _status = 200) {
   return new Response(JSON.stringify(body), {
-    status,
+    status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }

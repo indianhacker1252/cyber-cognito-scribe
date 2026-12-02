@@ -43,6 +43,13 @@
       "when": 1793780956776,
       "tag": "0005_restore_agent_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796190292891,
+      "tag": "0006_connect_agent_abort_lifecycle",
+      "breakpoints": true
     }
   ]
 }

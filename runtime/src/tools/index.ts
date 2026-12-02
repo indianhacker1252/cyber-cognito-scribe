@@ -6,17 +6,23 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { db, mergeWorldModel, emit, recordExperience, similarExperiences, metric } from "../db.js";
 import { runOracle } from "../oracles.js";
+import { sessionSignal, requestSignal, checkCancellation, closeOnAbort } from "../cancellation.js";
 import {
   loadContexts, getContext, persistContext, mergeSetCookies, cookieHeaderFor,
   type AuthContext,
 } from "../authctx.js";
 
-const pexec = promisify(execFile);
+const rawExec = promisify(execFile);
+const pexec = (bin: string, args: string[], options: any) => {
+  checkCancellation();
+  return rawExec(bin, args, { ...options, signal: sessionSignal(), killSignal: "SIGKILL" });
+};
 
 let sharedBrowser: Browser | null = null;
 async function getBrowser() {
+  checkCancellation();
   if (!sharedBrowser) sharedBrowser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-  return sharedBrowser;
+  return closeOnAbort(sharedBrowser);
 }
 export async function closeBrowser() {
   if (sharedBrowser) { await sharedBrowser.close(); sharedBrowser = null; }
@@ -43,8 +49,7 @@ async function httpRequestAs(opts: {
   update_jar?: boolean;
 }) {
   const timeout = opts.timeout_ms ?? 10000;
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), timeout);
+  const signal = requestSignal(timeout);
   const cookieHeader = cookieHeaderFor(opts.ctx.jar, opts.url);
   const mergedHeaders: Record<string, string> = {
     ...(opts.ctx.headers ?? {}),
@@ -56,7 +61,7 @@ async function httpRequestAs(opts: {
       method: (opts.method ?? "GET") as any,
       headers: mergedHeaders,
       body: opts.body,
-      signal: ac.signal,
+      signal,
       maxRedirections: 0,
     });
     const buf = await res.body.text();
@@ -71,14 +76,14 @@ async function httpRequestAs(opts: {
     };
   } catch (e: any) {
     return { error: String(e?.message ?? e) };
-  } finally { clearTimeout(t); }
+  }
 }
 
 export function buildTools(ctx: { sessionId: string; targetId: string }) {
   // Warm-load auth contexts once per session.
   loadContexts(ctx.targetId).catch(() => {});
 
-  return {
+  const tools = {
     "http.request": tool({
       description: "Send an HTTP request. Optional `as` selects a saved auth context (cookies + headers). Returns status, headers, and body (8KB).",
       inputSchema: z.object({
@@ -404,10 +409,12 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
         const interp = (s: string | undefined) => !s ? s : s.replace(/\$\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 
         for (const step of steps) {
-          const url = interp(step.url)!;
+          checkCancellation();
+          const url = interp(step.url);
+          if (!url) throw new Error("chain_step_url_missing");
           const body = interp(step.body);
           const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(step.headers ?? {})) headers[k] = interp(v)!;
+          for (const [k, v] of Object.entries(step.headers ?? {})) headers[k] = interp(v) ?? "";
           const res = await httpRequestAs({ ctx: authCtx, url, method: step.method, headers, body, timeout_ms: 15000 });
           const stepOut: any = { name: step.name, url, method: step.method };
           if ("error" in res) { stepOut.error = res.error; results.push(stepOut); if (stop_on_fail) break; else continue; }
@@ -415,8 +422,8 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
 
           // Assertions
           let ok = true;
-          if (step.expect_status && !step.expect_status.includes(res.status!)) { ok = false; stepOut.fail = `status ${res.status} not in ${step.expect_status}`; }
-          if (ok && step.expect_body_contains && !(res.body ?? "").includes(interp(step.expect_body_contains)!)) { ok = false; stepOut.fail = `body missing "${step.expect_body_contains}"`; }
+          if (step.expect_status && (res.status === undefined || !step.expect_status.includes(res.status))) { ok = false; stepOut.fail = `status ${res.status} not in ${step.expect_status}`; }
+          if (ok && step.expect_body_contains && !(res.body ?? "").includes(interp(step.expect_body_contains) ?? "")) { ok = false; stepOut.fail = `body missing "${step.expect_body_contains}"`; }
           stepOut.ok = ok;
 
           // Captures
@@ -471,6 +478,7 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
       execute: async (f) => {
         await metric(ctx.sessionId, ctx.targetId, "oracle_calls", 1, { vuln_class: f.vuln_class });
         const oracle = await runOracle(f.vuln_class, f.affected_url, f.evidence ?? {});
+        checkCancellation();
         await emit(ctx.sessionId, ctx.targetId, "critique", {
           stage: "proof_oracle", vuln_class: f.vuln_class, affected_url: f.affected_url,
           ok: oracle.ok, reason: oracle.reason, details: oracle.details,
@@ -630,7 +638,7 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
       execute: async ({ correlation_id }) => {
         if (!INTERACTSH_URL) return { error: "INTERACTSH_URL not set" };
         try {
-          const r = await request(`${INTERACTSH_URL}/poll?id=${correlation_id}`, { headersTimeout: 5000 });
+          const r = await request(`${INTERACTSH_URL}/poll?id=${correlation_id}`, { headersTimeout: 5000, signal: requestSignal(5000) });
           const body = await r.body.text();
           return { status: r.statusCode, body: body.slice(0, 4096) };
         } catch (e: any) { return { error: String(e?.message ?? e) }; }
@@ -648,7 +656,7 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
       }),
       execute: async ({ url, method, headers, body }) => {
         try {
-          const r = await request(url, { method, headers, body, headersTimeout: 10000, maxRedirections: 0 });
+          const r = await request(url, { method, headers, body, headersTimeout: 10000, maxRedirections: 0, signal: requestSignal(10000) });
           const buf = await r.body.text();
           return { status: r.statusCode, headers: r.headers, body: buf.slice(0, 4096) };
         } catch (e: any) { return { error: String(e?.message ?? e) }; }
@@ -661,6 +669,19 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
       execute: async ({ reason }) => ({ done: true, reason }),
     }),
   };
+  // Guard every tool, including tools that turn transport failures into results.
+  for (const definition of Object.values(tools)) {
+    const execute = definition.execute;
+    if (!execute) continue;
+    const guarded = async (input: any, options: any) => {
+      checkCancellation();
+      const output = await (execute as any)(input, options);
+      checkCancellation();
+      return output;
+    };
+    Object.assign(definition, { execute: guarded });
+  }
+  return tools;
 }
 
 export type ToolBundle = ReturnType<typeof buildTools>;
