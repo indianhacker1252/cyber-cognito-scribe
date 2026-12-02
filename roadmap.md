@@ -1,5 +1,12 @@
 # Runner startup repair
 
+## Monitoring repairs
+
+- [ ] Repair fresh and reused guided runtime configuration.
+- [ ] Persist provider setup failures so subsequent scans are not blocked.
+- [ ] Connect target Abort to agent cancellation and resource cleanup.
+- [ ] Verify the repairs, then resolve the three monitoring findings.
+
 - [x] Route runtime Lovable AI requests through the shared-secret cloud gateway.
 - [x] Restore the missing metrics table with admin-only reads.
 - [x] Test authentication and error handling; prepare an updated runner package.
