@@ -13,9 +13,9 @@ import {
 } from "../authctx.js";
 
 const rawExec = promisify(execFile);
-const pexec = (bin: string, args: string[], options: any) => {
+const pexec = (bin: string, args: string[], options: Record<string, unknown>): Promise<{ stdout: string; stderr: string }> => {
   checkCancellation();
-  return rawExec(bin, args, { ...options, signal: sessionSignal(), killSignal: "SIGKILL" });
+  return rawExec(bin, args, { ...options, encoding: "utf8", signal: sessionSignal(), killSignal: "SIGKILL" }) as Promise<{ stdout: string; stderr: string }>;
 };
 
 let sharedBrowser: Browser | null = null;
