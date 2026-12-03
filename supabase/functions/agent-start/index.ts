@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
       .from("agent_sessions")
       .select("id,status,runtime_stopped_at")
       .eq("target_id", parsed.data.target_id)
-      .or("status.in.(queued,running),and(status.eq.aborted,runtime_stopped_at.is.null)")
+      .or(`status.in.(queued,running),and(status.eq.aborted,runtime_stopped_at.is.null,completed_at.gt.${new Date(Date.now() - 120000).toISOString()})`)
       .limit(1)
       .maybeSingle();
     if (existing) return json({ error: existing.status === "aborted" ? "agent_still_stopping" : "session_already_active", session_id: existing.id }, 409);

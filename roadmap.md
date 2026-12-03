@@ -2,10 +2,11 @@
 
 ## Monitoring repairs
 
-- [ ] Repair fresh and reused guided runtime configuration.
-- [ ] Persist provider setup failures so subsequent scans are not blocked.
-- [ ] Connect target Abort to agent cancellation and resource cleanup.
-- [ ] Verify the repairs, then resolve the three monitoring findings.
+- [x] Repair fresh and reused guided runtime configuration.
+- [x] Persist provider setup failures so subsequent scans are not blocked.
+- [x] Connect target Abort to agent cancellation and resource cleanup.
+- [x] Run tests and resolve the three monitoring findings.
+- [ ] Rebuild the Oracle runner with the new package and check a controlled start/abort scan (needs VPS access and AI credits).
 
 - [x] Route runtime Lovable AI requests through the shared-secret cloud gateway.
 - [x] Restore the missing metrics table with admin-only reads.

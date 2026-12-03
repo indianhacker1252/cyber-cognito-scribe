@@ -50,6 +50,13 @@
       "when": 1796190292891,
       "tag": "0006_connect_agent_abort_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796273699287,
+      "tag": "0007_harden_purge_and_abort_window",
+      "breakpoints": true
     }
   ]
 }

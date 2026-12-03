@@ -14,7 +14,7 @@ export function AgentSessionStarter({ targetId }: { targetId: string }) {
     queryKey: ["agent-sessions", targetId],
     queryFn: async () => {
       const { data, error } = await supabase.from("agent_sessions")
-        .select("id,status,error_message,runtime_stopped_at")
+        .select("id,status,error_message,runtime_stopped_at,completed_at")
         .eq("target_id", targetId).order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (error) throw error;
       return data;
@@ -22,7 +22,7 @@ export function AgentSessionStarter({ targetId }: { targetId: string }) {
     refetchInterval: 2000,
   });
   const latest = sessions.data;
-  const stopping = latest?.status === "aborted" && !latest.runtime_stopped_at;
+  const stopping = latest?.status === "aborted" && !latest.runtime_stopped_at && !!latest.completed_at && Date.now() - new Date(latest.completed_at).getTime() < 120000;
   const active = latest?.status === "queued" || latest?.status === "running" || stopping;
 
   const modelFor = {
