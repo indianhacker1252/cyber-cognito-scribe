@@ -2,6 +2,14 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createRuntimeAIFetch } from "./gateway-fetch.js";
 
+function gemini(model: string) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY not set");
+  // Native Google provider — the OpenAI-compat endpoint omits `index`
+  // on tool_call deltas which breaks AI SDK 5 stream parsing.
+  return createGoogleGenerativeAI({ apiKey: key })(model.replace(/^google\//, ""));
+}
+
 export function pickProvider(provider: string, model: string) {
   if (provider === "openai") {
     const key = process.env.OPENAI_API_KEY;
@@ -14,14 +22,9 @@ export function pickProvider(provider: string, model: string) {
     });
     return p(model.replace(/^openai\//, ""));
   }
-  if (provider === "gemini") {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new Error("GEMINI_API_KEY not set");
-    // Use native Google provider — the OpenAI-compat endpoint omits `index`
-    // on tool_call deltas which breaks AI SDK 5 stream parsing.
-    const google = createGoogleGenerativeAI({ apiKey: key });
-    return google(model.replace(/^google\//, ""));
-  }
+  if (provider === "gemini") return gemini(model);
+  // Self-hosted mode: no cloud AI gateway exists, so cloud-model sessions run on the VPS Gemini key.
+  if (process.env.SELFHOST_AI === "gemini") return gemini(process.env.GEMINI_MODEL || "gemini-2.5-flash");
   // default: lovable gateway
   const baseURL = process.env.SUPABASE_URL;
   const secret = process.env.RUNTIME_SECRET;

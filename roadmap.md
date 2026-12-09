@@ -19,4 +19,4 @@
 - [x] Run routing regressions and transport tests (29 passed; preview build OK).
 - [ ] Verify representative live inference (Gateway returned 402 insufficient credits; stopped further calls).
 - [ ] Verify live session defaults and an authenticated affected flow (Cloud database currently unavailable).
-- [ ] Update Oracle runner installation (requires user rebuilding the VPS container).
+- [ ] Update Oracle runner installation (requires user rebuilding the VPS container).- Self-hosted VPS bundle (deploy/selfhost, cyberscope-selfhost.tar.gz) built; untested on the real VPS — user to run setup.sh.
