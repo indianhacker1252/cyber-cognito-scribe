@@ -33,7 +33,33 @@ fi
 set -a; . ./.env; set +a
 
 echo "[1/4] Starting database and sign-in service..."
-sudo docker compose up -d db auth
+sudo docker compose up -d db
+echo "    waiting for database to be healthy..."
+until sudo docker compose exec -T db pg_isready -U postgres -h localhost >/dev/null 2>&1; do sleep 2; done
+
+# Sync role passwords with POSTGRES_PASSWORD (idempotent — safe on reruns).
+# The init-roles.sql entrypoint script handles fresh volumes; this covers
+# existing volumes where the password was regenerated.
+sudo docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=0 -q <<ROLESQL
+DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='supabase_auth_admin') THEN CREATE ROLE supabase_auth_admin LOGIN; END IF; END \$\$;
+DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticator') THEN CREATE ROLE authenticator LOGIN; END IF; END \$\$;
+DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; END \$\$;
+DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END \$\$;
+DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END \$\$;
+ALTER ROLE supabase_auth_admin WITH PASSWORD '$POSTGRES_PASSWORD' LOGIN CREATEDB CREATEROLE;
+ALTER ROLE authenticator WITH PASSWORD '$POSTGRES_PASSWORD' LOGIN;
+GRANT anon TO authenticator;
+GRANT authenticated TO authenticator;
+GRANT service_role TO authenticator;
+GRANT supabase_auth_admin TO postgres;
+CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION supabase_auth_admin;
+GRANT ALL ON SCHEMA auth TO supabase_auth_admin;
+GRANT USAGE ON SCHEMA auth TO postgres;
+ALTER ROLE supabase_auth_admin SET search_path = auth, public, extensions;
+ROLESQL
+echo "    database roles configured"
+
+sudo docker compose up -d auth
 until sudo docker compose exec -T db psql -U postgres -tAc "select to_regclass('auth.users')" 2>/dev/null | grep -q users; do sleep 3; done
 
 echo "[2/4] Applying schema (first run only)..."

@@ -16,8 +16,20 @@ export async function managedSession(
   const controller = new AbortController();
   let stopping = false;
   let pending: Promise<void> = Promise.resolve();
+  let consecutiveErrors = 0;
+  const MAX_TRANSIENT_ERRORS = 5;
   const check = async () => {
-    const status = await deps.readStatus();
+    let status: string;
+    try {
+      status = await deps.readStatus();
+      consecutiveErrors = 0; // reset on success
+    } catch {
+      consecutiveErrors++;
+      if (consecutiveErrors >= MAX_TRANSIENT_ERRORS) {
+        controller.abort(new Error("status_poll_unreachable"));
+      }
+      return; // tolerate transient network blips
+    }
     if (status !== "running") controller.abort(new Error("session_aborted"));
     controller.signal.throwIfAborted();
   };

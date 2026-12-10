@@ -79,6 +79,12 @@ async function httpRequestAs(opts: {
   }
 }
 
+import { buildIdorSweepTool } from "./idor-sweep.js";
+import { buildBrowserProofTool, closeProofBrowser } from "./browser-proof.js";
+import { buildAttackGraphTools } from "./attack-graph.js";
+
+export { closeProofBrowser };
+
 export function buildTools(ctx: { sessionId: string; targetId: string }) {
   // Warm-load auth contexts once per session.
   loadContexts(ctx.targetId).catch(() => {});
@@ -669,6 +675,14 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
       execute: async ({ reason }) => ({ done: true, reason }),
     }),
   };
+  // ---- Advanced tools: IDOR sweep, Browser proof oracle, Attack graph ----
+  const advancedTools = {
+    "idor.sweep": buildIdorSweepTool(ctx.sessionId, ctx.targetId),
+    "browser.proof": buildBrowserProofTool(ctx.sessionId, ctx.targetId),
+    ...buildAttackGraphTools(ctx.sessionId, ctx.targetId),
+  };
+  Object.assign(tools, advancedTools);
+
   // Guard every tool, including tools that turn transport failures into results.
   for (const definition of Object.values(tools)) {
     const execute = definition.execute;
