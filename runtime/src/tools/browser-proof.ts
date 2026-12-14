@@ -7,7 +7,8 @@ import { z } from "zod";
 import { tool } from "ai";
 import { chromium, type Browser, type Page } from "playwright";
 import { emit, metric } from "../db.js";
-import { checkCancellation, closeOnAbort, requestSignal } from "../cancellation.js";
+import { requireToolApproval } from "./approval.js";
+import { checkCancellation, closeOnAbort } from "../cancellation.js";
 
 let proofBrowser: Browser | null = null;
 
@@ -74,7 +75,7 @@ async function proveXss(args: z.infer<typeof xssProofSchema>) {
       return !!(window as any).__cs_xss_proof || !!(document as any).__cs_xss_proof;
     }).catch(() => false);
 
-    const proven = dialogFired || scriptReflected || domXssMarker;
+    const proven = dialogFired || domXssMarker;
 
     return {
       ok: proven,
@@ -84,11 +85,11 @@ async function proveXss(args: z.infer<typeof xssProofSchema>) {
       script_reflected: scriptReflected,
       dom_marker: domXssMarker,
       console_logs: consoleLogs.slice(0, 20),
-      screenshot_b64: screenshotB64.slice(0, 50000), // cap at ~37KB image
+      screenshot_b64: screenshotB64,
       final_url: page.url(),
       reason: proven
-        ? dialogFired ? "JS dialog fired" : scriptReflected ? "Script tag reflected unescaped" : "DOM XSS marker set"
-        : "No dialog, no script reflection, no DOM marker",
+        ? dialogFired ? "JS dialog fired" : "DOM XSS marker set"
+        : "No executed dialog or DOM marker (reflection alone is not proof)",
     };
   } finally {
     await ctx.close();
@@ -99,10 +100,10 @@ async function proveXss(args: z.infer<typeof xssProofSchema>) {
 const csrfProofSchema = z.object({
   proof_type: z.literal("csrf"),
   target_url: z.string().url().describe("URL of the form action being forged"),
-  method: z.enum(["POST", "PUT", "PATCH", "DELETE"]).default("POST"),
+  method: z.literal("POST").default("POST"),
   form_data: z.record(z.string(), z.string()).describe("Form fields to submit"),
   verify_url: z.string().url().describe("URL to check for state mutation after submission"),
-  verify_contains: z.string().describe("String that should appear in verify_url response if mutation succeeded"),
+  verify_contains: z.string().min(1).describe("String that should appear in verify_url response if mutation succeeded"),
   cookies: z.string().optional().describe("Victim's cookies to include"),
 });
 
@@ -112,11 +113,12 @@ async function proveCsrf(args: z.infer<typeof csrfProofSchema>) {
   const page = await ctx.newPage();
 
   try {
-    // Build a forged HTML form on a data: URI (simulating cross-origin)
+    const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    // An opaque-origin document provides a real cross-origin form submission.
     const formFields = Object.entries(args.form_data)
-      .map(([k, v]) => `<input name="${k}" value="${v}">`)
+      .map(([k, v]) => `<input name="${escape(k)}" value="${escape(v)}">`)
       .join("");
-    const formHtml = `<html><body><form id="f" method="${args.method}" action="${args.target_url}">${formFields}</form><script>document.getElementById('f').submit()</script></body></html>`;
+    const formHtml = `<html><body><form id="f" method="${args.method}" action="${escape(args.target_url)}">${formFields}</form><script>document.getElementById('f').submit()</script></body></html>`;
 
     // Set victim cookies if provided
     if (args.cookies) {
@@ -135,8 +137,13 @@ async function proveCsrf(args: z.infer<typeof csrfProofSchema>) {
       }
     }
 
-    // Submit the forged form
-    await page.setContent(formHtml, { waitUntil: "domcontentloaded" });
+    await page.goto(args.verify_url, { waitUntil: "domcontentloaded", timeout: 10000 });
+    const before = await page.content();
+    if (before.includes(args.verify_contains)) {
+      return { ok: false, proof_type: "csrf", reason: "Marker already present in baseline; mutation not proven" };
+    }
+    // Submit from a separate opaque-origin document, not the target origin.
+    await page.goto(`data:text/html,${encodeURIComponent(formHtml)}`, { waitUntil: "domcontentloaded", timeout: 15000 });
     await page.waitForTimeout(2000);
 
     const submitScreenshot = await page.screenshot({ type: "png" });
@@ -156,8 +163,8 @@ async function proveCsrf(args: z.infer<typeof csrfProofSchema>) {
       reason: mutated
         ? `State mutation confirmed: "${args.verify_contains}" found after forged form submission`
         : `No state mutation: "${args.verify_contains}" not found in verification page`,
-      submit_screenshot_b64: submitScreenshot.toString("base64").slice(0, 50000),
-      verify_screenshot_b64: verifyScreenshot.toString("base64").slice(0, 50000),
+      submit_screenshot_b64: submitScreenshot.toString("base64"),
+      verify_screenshot_b64: verifyScreenshot.toString("base64"),
     };
   } finally {
     await ctx.close();
@@ -169,7 +176,7 @@ const authBypassProofSchema = z.object({
   proof_type: z.literal("auth_bypass"),
   protected_url: z.string().url().describe("URL that should require authentication"),
   bypass_headers: z.record(z.string(), z.string()).optional().describe("Headers for the bypass attempt"),
-  expect_content: z.string().optional().describe("Content that proves access to protected data"),
+  expect_content: z.string().min(1).describe("Content that proves access to protected data"),
 });
 
 async function proveAuthBypass(args: z.infer<typeof authBypassProofSchema>) {
@@ -190,7 +197,7 @@ async function proveAuthBypass(args: z.infer<typeof authBypassProofSchema>) {
 
     const loginPattern = /login|sign\s*in|unauthori[sz]ed|forbidden|403|401/i;
     const isLoginPage = loginPattern.test(html.slice(0, 3000)) || loginPattern.test(title);
-    const hasProtectedContent = args.expect_content ? html.includes(args.expect_content) : !isLoginPage && html.length > 1000;
+    const hasProtectedContent = !isLoginPage && html.includes(args.expect_content);
 
     return {
       ok: hasProtectedContent,
@@ -199,7 +206,7 @@ async function proveAuthBypass(args: z.infer<typeof authBypassProofSchema>) {
       has_protected_content: hasProtectedContent,
       page_title: title,
       body_length: html.length,
-      screenshot_b64: screenshot.toString("base64").slice(0, 50000),
+      screenshot_b64: screenshot.toString("base64"),
       reason: hasProtectedContent
         ? "Protected content accessible without valid auth"
         : "Page shows login/auth wall — bypass failed",
@@ -226,6 +233,8 @@ export function buildBrowserProofTool(sessionId: string, targetId: string) {
     inputSchema: browserProofSchema,
     execute: async (args) => {
       checkCancellation();
+      const approval = await requireToolApproval(targetId, "browser.proof", args);
+      if (approval) return approval;
       await metric(sessionId, targetId, "browser_proof_calls", 1, { type: args.proof_type });
 
       let result: any;

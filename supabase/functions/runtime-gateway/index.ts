@@ -18,6 +18,7 @@ const ALLOWED_TABLES = new Set([
   "agent_auth_contexts",
   "endpoint_catalog",
   "agent_notes",
+  "pending_approvals",
   "vulnerability_findings",
 ]);
 
@@ -35,6 +36,7 @@ const WRITE_RULES: Record<string, Set<string>> = {
   agent_auth_contexts: new Set(["upsert", "insert"]),
   endpoint_catalog: new Set(["upsert", "insert"]),
   agent_notes: new Set(["insert"]),
+  pending_approvals: new Set(["insert"]),
   vulnerability_findings: new Set(["insert"]),
 };
 

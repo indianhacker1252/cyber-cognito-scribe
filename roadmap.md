@@ -20,3 +20,9 @@
 - [ ] Verify representative live inference (Gateway returned 402 insufficient credits; stopped further calls).
 - [ ] Verify live session defaults and an authenticated affected flow (Cloud database currently unavailable).
 - [ ] Update Oracle runner installation (requires user rebuilding the VPS container).- Self-hosted VPS bundle (deploy/selfhost, cyberscope-selfhost.tar.gz) built; untested on the real VPS — user to run setup.sh.
+
+# Self-hosted installation and advanced-tool repairs
+- [x] Repair password initialization, read-only mount nesting, and low-memory dashboard build configuration.
+- [x] Register advanced tools, persist graphs through existing storage, and enforce proof/approval safeguards.
+- [ ] Verify regression tests and self-hosted role initialization locally.
+- [ ] Verify real VPS sign-up and controlled scan start/abort (requires access to the user's VPS).

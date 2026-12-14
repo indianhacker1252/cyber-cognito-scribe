@@ -7,6 +7,7 @@ import { tool } from "ai";
 import { request } from "undici";
 import { db, emit, metric, recordExperience } from "../db.js";
 import { getContext, loadContexts, cookieHeaderFor } from "../authctx.js";
+import { requireToolApproval } from "./approval.js";
 import { checkCancellation, requestSignal } from "../cancellation.js";
 
 // ---- Types ----
@@ -109,25 +110,14 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       maxSev = maxSeverity(maxSev, computeChainSeverity(currentGraph, node.id));
     }
 
-    if (!graphId) {
-      const { data, error } = await db.from("attack_graphs").insert({
-        target_id: targetId,
-        session_id: sessionId,
-        graph: currentGraph,
-        status,
-        max_severity: maxSev,
-        chain_count: chains.length,
-      }).select("id").maybeSingle();
-      if (data) graphId = data.id;
-    } else {
-      await db.from("attack_graphs").update({
-        graph: currentGraph,
-        status,
-        max_severity: maxSev,
-        chain_count: chains.length,
-        updated_at: new Date().toISOString(),
-      }).eq("id", graphId);
-    }
+    // Existing world-model storage is already gateway-authorized and migrated.
+    // Per-session keys avoid replacing graphs produced by another session.
+    const { error } = await db.rpc("merge_world_model", {
+      _target_id: targetId,
+      _patch: { [`attack_graph:${sessionId}`]: { graph: currentGraph, status, max_severity: maxSev, chain_count: chains.length } },
+    });
+    if (error) throw new Error(`attack graph persistence failed: ${error.message}`);
+    graphId = sessionId;
     return { graphId, maxSev, chainCount: chains.length };
   }
 
@@ -156,7 +146,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
           label: args.label,
           severity: args.severity,
           data: args.data,
-          proven: args.proven,
+          proven: false, // Agent assertions are hypotheses, not independent proof.
         });
         const info = await persistGraph();
         await emit(sessionId, targetId, "observe", {
@@ -215,6 +205,8 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       }),
       execute: async (args) => {
         checkCancellation();
+        const approval = await requireToolApproval(targetId, "graph.execute_chain", { args, graph: currentGraph });
+        if (approval) return approval;
         await loadContexts(targetId);
         const ctx = getContext(targetId, args.as);
         const vars: Record<string, string> = {};
@@ -232,10 +224,9 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
             break;
           }
           if (!edge.url) {
-            // Mark as success if no URL (logical derivation step)
-            edge.status = "success";
-            stepResults.push({ from: fromId, to: toId, logical: true, exploit: edge.exploit_step });
-            continue;
+            edge.status = "pending";
+            stepResults.push({ from: fromId, to: toId, error: "logical derivation requires independent proof" });
+            break;
           }
 
           // Interpolate variables in URL and payload
@@ -271,10 +262,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
 
             const success = res.statusCode >= 200 && res.statusCode < 400;
             edge.status = success ? "success" : "failed";
-            if (success) {
-              const toNode = currentGraph.nodes.find(n => n.id === toId);
-              if (toNode) toNode.proven = true;
-            }
+            // A successful HTTP exchange does not prove a vulnerability.
 
             stepResults.push({
               from: fromId,
@@ -298,7 +286,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
         const lastNodeId = args.chain_node_ids[args.chain_node_ids.length - 1];
         const chainSev = computeChainSeverity(currentGraph, lastNodeId);
         const info = await persistGraph("executing");
-        const allSuccess = stepResults.every(s => s.success !== false && !s.error);
+        const allSuccess = stepResults.length === args.chain_node_ids.length - 1 && stepResults.every(s => s.success === true && !s.error);
 
         await metric(sessionId, targetId, "chain_executions", 1, {
           chain_length: args.chain_node_ids.length,
@@ -312,8 +300,8 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
             session_id: sessionId,
             vuln_class: "exploit_chain",
             technique: `chain:${args.chain_node_ids.join("->")}`,
-            outcome: "confirmed",
-            confidence: 0.85,
+            outcome: "partial",
+            confidence: 0.3,
             notes: `Chain severity: ${chainSev}, ${stepResults.length} steps`,
           });
         }

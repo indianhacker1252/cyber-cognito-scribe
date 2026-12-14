@@ -50,3 +50,46 @@ describe("agent session lifecycle", () => {
     expect(seen).toBe(true);
   });
 });
+
+describe("status polling resilience", () => {
+  it("keeps running after one transient poll failure and later observes Abort", async () => {
+    const { d, calls } = deps(["running"]);
+    let reads = 0;
+    d.readStatus = async () => {
+      reads++;
+      if (reads === 2) throw new Error("fetch failed");
+      return reads >= 4 ? "aborted" : "running";
+    };
+    let canceled = false;
+    await managedSession(d, async signal => {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => { canceled = true; resolve(); }, { once: true }));
+    }, 2);
+    expect(reads).toBe(4);
+    expect(canceled).toBe(true);
+    expect(calls).toEqual(["cleanup", "ack"]);
+  });
+  it("stops safely after five consecutive unreachable status reads", async () => {
+    const { d, calls } = deps(["running"]);
+    let reads = 0;
+    d.readStatus = async () => { if (++reads > 1) throw new Error("timeout"); return "running"; };
+    await managedSession(d, async signal => {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }, 2);
+    expect(reads).toBe(6);
+    expect(calls).toEqual(["fail:status_poll_unreachable", "cleanup", "ack"]);
+  });
+  it("resets consecutive failure count after a successful status read", async () => {
+    const { d, calls } = deps(["running"]);
+    let reads = 0;
+    d.readStatus = async () => {
+      reads++;
+      if ([2, 3, 5, 6, 7, 8].includes(reads)) throw new Error("network blip");
+      return reads >= 9 ? "aborted" : "running";
+    };
+    await managedSession(d, async signal => {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }, 2);
+    expect(reads).toBe(9);
+    expect(calls).toEqual(["cleanup", "ack"]);
+  });
+});

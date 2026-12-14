@@ -681,10 +681,10 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
     "browser.proof": buildBrowserProofTool(ctx.sessionId, ctx.targetId),
     ...buildAttackGraphTools(ctx.sessionId, ctx.targetId),
   };
-  Object.assign(tools, advancedTools);
+  const allTools = { ...tools, ...advancedTools };
 
   // Guard every tool, including tools that turn transport failures into results.
-  for (const definition of Object.values(tools)) {
+  for (const definition of Object.values(allTools)) {
     const execute = definition.execute;
     if (!execute) continue;
     const guarded = async (input: any, options: any) => {
@@ -695,7 +695,7 @@ export function buildTools(ctx: { sessionId: string; targetId: string }) {
     };
     Object.assign(definition, { execute: guarded });
   }
-  return tools;
+  return allTools;
 }
 
 export type ToolBundle = ReturnType<typeof buildTools>;

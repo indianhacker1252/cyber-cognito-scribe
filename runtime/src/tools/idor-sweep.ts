@@ -11,7 +11,7 @@ import { requestSignal, checkCancellation } from "../cancellation.js";
 export const idorSweepInputSchema = z.object({
   context_a: z.string().describe("Auth context name for the resource owner (e.g. 'userA')"),
   context_b: z.string().describe("Auth context name for the attacker (e.g. 'userB')"),
-  methods: z.array(z.string()).default(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  methods: z.array(z.enum(["GET", "HEAD"])).default(["GET"]),
   url_contains: z.string().optional().describe("Filter endpoints by URL substring"),
   max_endpoints: z.number().int().min(1).max(500).default(100),
   timeout_ms: z.number().int().min(1000).max(30000).default(8000),
@@ -58,12 +58,20 @@ export function buildIdorSweepTool(sessionId: string, targetId: string) {
   return tool({
     description:
       "Automated IDOR/BOLA sweep: replays every catalogued endpoint under context_b that was originally accessible under context_a. " +
-      "Reports endpoints where context_b can access context_a's resources (same 200 status, similar body). " +
+      "Reports endpoints where context_b can access context_a's resources (read-only GET/HEAD requests; similar responses are candidates, never proof). " +
       "Call auth.login_form or auth.set_bearer for both contexts first.",
     inputSchema: idorSweepInputSchema,
     execute: async (args) => {
       checkCancellation();
-      await loadContexts(targetId);
+      const contexts = await loadContexts(targetId);
+      if (args.context_a === args.context_b || !contexts.has(args.context_a) || !contexts.has(args.context_b)) {
+        return { ok: false, error: "Two distinct saved authentication contexts are required" };
+      }
+      const a = contexts.get(args.context_a);
+      const b = contexts.get(args.context_b);
+      if (!a || !b || JSON.stringify([a.headers, a.jar]) === JSON.stringify([b.headers, b.jar])) {
+        return { ok: false, error: "Contexts must contain different credentials" };
+      }
 
       // Fetch endpoints from catalog
       let q = db.from("endpoint_catalog")

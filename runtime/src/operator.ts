@@ -1,7 +1,7 @@
 import { streamText, stepCountIs } from "ai";
 import { emit, heartbeat, updateSession, getTarget, getWorldModel, similarExperiences, metric, recordExperience, sessionStatus, acknowledgeSessionStop, type Session } from "./db.js";
 import { pickProvider } from "./llm.js";
-import { buildTools, closeBrowser } from "./tools/index.js";
+import { buildTools, closeBrowser, closeProofBrowser } from "./tools/index.js";
 import { closeOracleBrowser } from "./oracles.js";
 import { managedSession } from "./session-lifecycle.js";
 import { checkCancellation } from "./cancellation.js";
@@ -16,6 +16,7 @@ METHODOLOGY:
 5. Chain — for multi-step exploits use chain.run: shared cookie jar, \${var} interpolation, per-step assertions.
 6. Auth roles — before IDOR/BAC, create at least two contexts via auth.login_form or auth.set_bearer (e.g. "userA", "userB"), then probe the same resource under each with \`as\`.
 7. Persist — memory.write for beliefs; notes.write for durable hypotheses; endpoints.upsert for every URL; experiences.record for partial/dead_end hypotheses (confirmed is auto-logged).
+7a. Advanced analysis — use idor.sweep for read-only cross-context candidates, browser.proof for browser evidence, and graph.add_node/graph.add_edge/graph.analyze to track hypotheses. Candidates and successful HTTP requests alone are NOT confirmed vulnerabilities.
 8. Move on — if 3 probes on the same class fail, switch class and record a dead_end experience.
 
 RULES:
@@ -34,7 +35,7 @@ export async function runSession(session: Session) {
       await emit(session.id, session.target_id, "error", { msg: message });
     },
     heartbeat: () => heartbeat(session.id),
-    cleanup: async () => { await Promise.all([closeBrowser(), closeOracleBrowser()]); },
+    cleanup: async () => { await Promise.all([closeBrowser(), closeOracleBrowser(), closeProofBrowser()]); },
     acknowledgeStop: () => acknowledgeSessionStop(session.id),
   }, (signal) => executeSession(session, signal));
 }

@@ -30,37 +30,45 @@ GEMINI_MODEL=gemini-2.5-flash
 ENV
   chmod 600 .env
 fi
+chmod 600 .env
 set -a; . ./.env; set +a
+for key in PUBLIC_URL POSTGRES_PASSWORD JWT_SECRET ANON_KEY SERVICE_ROLE_KEY RUNTIME_SECRET GEMINI_API_KEY; do
+  if [ -z "${!key:-}" ]; then
+    echo "Missing $key in .env. Restore the original configuration; do not delete it or the database volume." >&2
+    exit 1
+  fi
+done
+# URI credentials must be encoded. Installer-generated passwords use safe hex.
+if [[ ! "$POSTGRES_PASSWORD" =~ ^[a-zA-Z0-9._~-]+$ ]]; then
+  echo "POSTGRES_PASSWORD contains URL-unsafe characters; use an encoded database URI before continuing." >&2
+  exit 1
+fi
+wait_for() {
+  local label=$1; shift
+  local attempt
+  for attempt in $(seq 1 "${SETUP_WAIT_ATTEMPTS:-60}"); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep "${SETUP_WAIT_SECONDS:-2}"
+  done
+  echo "Timed out waiting for $label. Check docker compose logs; installation stopped." >&2
+  return 1
+}
 
 echo "[1/4] Starting database and sign-in service..."
 sudo docker compose up -d db
 echo "    waiting for database to be healthy..."
-until sudo docker compose exec -T db pg_isready -U postgres -h localhost >/dev/null 2>&1; do sleep 2; done
+wait_for "database" sudo docker compose exec -T db pg_isready -U postgres -h localhost
 
-# Sync role passwords with POSTGRES_PASSWORD (idempotent — safe on reruns).
-# The init-roles.sql entrypoint script handles fresh volumes; this covers
-# existing volumes where the password was regenerated.
-sudo docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=0 -q <<ROLESQL
-DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='supabase_auth_admin') THEN CREATE ROLE supabase_auth_admin LOGIN; END IF; END \$\$;
-DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticator') THEN CREATE ROLE authenticator LOGIN; END IF; END \$\$;
-DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; END \$\$;
-DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END \$\$;
-DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END \$\$;
-ALTER ROLE supabase_auth_admin WITH PASSWORD '$POSTGRES_PASSWORD' LOGIN CREATEDB CREATEROLE;
-ALTER ROLE authenticator WITH PASSWORD '$POSTGRES_PASSWORD' LOGIN;
-GRANT anon TO authenticator;
-GRANT authenticated TO authenticator;
-GRANT service_role TO authenticator;
-GRANT supabase_auth_admin TO postgres;
-CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION supabase_auth_admin;
-GRANT ALL ON SCHEMA auth TO supabase_auth_admin;
-GRANT USAGE ON SCHEMA auth TO postgres;
-ALTER ROLE supabase_auth_admin SET search_path = auth, public, extensions;
-ROLESQL
-echo "    database roles configured"
-
-sudo docker compose up -d auth
-until sudo docker compose exec -T db psql -U postgres -tAc "select to_regclass('auth.users')" 2>/dev/null | grep -q users; do sleep 3; done
+# Fresh volumes are initialized by init-roles.sql; reruns verify and repair
+# using the real local administrator, never the restricted postgres role.
+if ! sudo docker compose exec -T db bash /opt/cyberscope/repair-roles.sh; then
+  echo "Database credential repair failed. Your data has NOT been deleted." >&2
+  echo "Restore the original .env password or recover the database administrator password before rerunning." >&2
+  exit 1
+fi
+echo "    database role logins verified"
+sudo docker compose up -d --force-recreate auth rest
+wait_for "sign-in service" sudo docker compose exec -T db psql -U postgres -tAc "select 1 from auth.schema_migrations limit 1"
 
 echo "[2/4] Applying schema (first run only)..."
 if ! sudo docker compose exec -T db psql -U postgres -tAc "select 1 from pg_tables where tablename='agent_sessions'" | grep -q 1; then
@@ -75,7 +83,12 @@ echo "[3/4] Building and starting all services (first build takes 10-20 min)..."
 sudo docker compose up -d --build
 
 echo "[4/4] Checking..."
-sleep 15
+wait_for "sign-in HTTP health" curl --fail --silent --max-time 5 http://127.0.0.1/auth/v1/health
+wait_for "data API" curl --fail --silent --max-time 5 -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1/rest/v1/
+for service in db auth rest functions gateway agent; do
+  state=$(sudo docker inspect --format '{{.State.Status}}' "$(sudo docker compose ps -q "$service")")
+  if [ "$state" != running ]; then echo "$service is $state; installation incomplete." >&2; exit 1; fi
+done
 sudo docker compose ps
 echo
 echo "Dashboard: $PUBLIC_URL   (sign up there; first account -> make admin below)"

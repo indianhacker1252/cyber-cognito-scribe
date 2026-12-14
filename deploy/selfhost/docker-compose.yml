@@ -10,7 +10,8 @@ services:
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     volumes:
       - dbdata:/var/lib/postgresql/data
-      - ./init-roles.sql:/docker-entrypoint-initdb.d/10-init-roles.sql:ro
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-cyberscope-roles.sql:ro
+      - ./repair-roles.sh:/opt/cyberscope/repair-roles.sh:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
       interval: 5s
@@ -63,8 +64,8 @@ services:
       VERIFY_JWT: "false"
     volumes:
       - ./app/supabase/functions:/home/deno/functions:ro
-      - ./functions-main:/home/deno/functions/main:ro
-    command: ["start", "--main-service", "/home/deno/functions/main"]
+      - ./functions-main:/home/deno/main:ro
+    command: ["start", "--main-service", "/home/deno/main"]
 
   gateway:
     build:
