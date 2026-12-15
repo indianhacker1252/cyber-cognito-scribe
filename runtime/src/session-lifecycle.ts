@@ -27,23 +27,26 @@ export async function managedSession(
       consecutiveErrors++;
       if (consecutiveErrors >= MAX_TRANSIENT_ERRORS) {
         controller.abort(new Error("status_poll_unreachable"));
+        controller.signal.throwIfAborted();
       }
-      return; // tolerate transient network blips
+      return false; // tolerate transient network blips
     }
     if (status !== "running") controller.abort(new Error("session_aborted"));
     controller.signal.throwIfAborted();
+    return true;
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const poll = () => {
     timer = setTimeout(() => {
-      pending = check().catch((error) => {
+      pending = check().then(() => {}).catch((error) => {
         controller.abort(error);
       }).finally(() => { if (!stopping && !controller.signal.aborted) poll(); });
     }, pollMs);
   };
   let hb: ReturnType<typeof setInterval> | undefined;
   try {
-    await check();
+    // Never start work until status has actually been confirmed as running.
+    while (!await check()) await new Promise(resolve => setTimeout(resolve, pollMs));
     poll();
     hb = setInterval(() => { void deps.heartbeat().catch(() => {}); }, 15000);
     await withSessionSignal(controller.signal, () => work(controller.signal));

@@ -28,6 +28,7 @@ export async function closeProofBrowser() {
 const xssProofSchema = z.object({
   proof_type: z.literal("xss"),
   url: z.string().url().describe("URL with the XSS payload embedded"),
+  marker: z.string().min(8).max(128).describe("Unique marker in the payload's dialog or __cs_xss_proof value"),
   wait_ms: z.number().int().min(500).max(10000).default(2000),
   interaction: z.object({
     selector: z.string().optional().describe("CSS selector to click after page load (for stored/DOM XSS)"),
@@ -71,11 +72,11 @@ async function proveXss(args: z.infer<typeof xssProofSchema>) {
     // Check for DOM-based XSS markers
     const html = await page.content();
     const scriptReflected = /<script[^>]*>[^<]*cs_xss_|<img[^>]+onerror\s*=/i.test(html);
-    const domXssMarker = await page.evaluate(() => {
-      return !!(window as any).__cs_xss_proof || !!(document as any).__cs_xss_proof;
-    }).catch(() => false);
+    const domXssMarker = await page.evaluate((marker) => {
+      return (window as any).__cs_xss_proof === marker || (document as any).__cs_xss_proof === marker;
+    }, args.marker).catch(() => false);
 
-    const proven = dialogFired || domXssMarker;
+    const proven = (dialogFired && dialogText === args.marker) || domXssMarker;
 
     return {
       ok: proven,

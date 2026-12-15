@@ -14,7 +14,7 @@ function runSetup(failure = "", missing = false) {
 case "$*" in
   *repair-roles.sh*) [ "$FAILURE" != roles ]; exit $? ;;
   *inspect*) if [ "$FAILURE" = restarting ]; then echo restarting; else echo running; fi ;;
-  *ps\ -q*) echo fixture-container ;;
+  *"ps -q"*) echo fixture-container ;;
   *psql*) echo 1 ;;
 esac
 exit 0

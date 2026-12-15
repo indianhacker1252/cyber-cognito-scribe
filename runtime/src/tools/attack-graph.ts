@@ -102,6 +102,16 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
   // In-memory graph for the session, persisted to DB
   let currentGraph: AttackGraph = { nodes: [], edges: [] };
   let graphId: string | null = null;
+  let loaded = false;
+
+  async function loadGraph() {
+    if (loaded) return;
+    const { data, error } = await db.from("target_world_model").select("model").eq("target_id", targetId).maybeSingle();
+    if (error) throw new Error(`attack graph load failed: ${error.message}`);
+    const saved = data?.model?.[`attack_graph:${sessionId}`]?.graph;
+    if (saved && Array.isArray(saved.nodes) && Array.isArray(saved.edges)) currentGraph = saved;
+    loaded = true;
+  }
 
   async function persistGraph(status = "building") {
     const chains = findChains(currentGraph);
@@ -127,7 +137,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
         "Add a discovered fact to the attack graph. Types: info_leak (exposed .env, stack trace), " +
         "credential (DB password, API key), token (JWT, session), endpoint (admin panel, internal API), " +
         "privilege (role escalation), rce (command execution), data_access (unauthorized data read). " +
-        "Set proven=true only after oracle/browser.proof confirmation.",
+        "Nodes remain hypotheses; findings.record independently verifies vulnerability proof.",
       inputSchema: z.object({
         id: z.string().describe("Unique node identifier (e.g. 'env_file', 'db_creds', 'admin_jwt')"),
         type: z.enum(["info_leak", "credential", "token", "endpoint", "privilege", "rce", "data_access"]),
@@ -138,6 +148,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       }),
       execute: async (args) => {
         checkCancellation();
+        await loadGraph();
         // Dedup by id
         currentGraph.nodes = currentGraph.nodes.filter(n => n.id !== args.id);
         currentGraph.nodes.push({
@@ -172,6 +183,10 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       }),
       execute: async (args) => {
         checkCancellation();
+        await loadGraph();
+        if (!currentGraph.nodes.some(node => node.id === args.from) || !currentGraph.nodes.some(node => node.id === args.to)) {
+          return { ok: false, error: "Both edge nodes must exist" };
+        }
         const edgeId = `${args.from}->${args.to}`;
         currentGraph.edges = currentGraph.edges.filter(e => e.id !== edgeId);
         currentGraph.edges.push({
@@ -205,6 +220,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       }),
       execute: async (args) => {
         checkCancellation();
+        await loadGraph();
         const approval = await requireToolApproval(targetId, "graph.execute_chain", { args, graph: currentGraph });
         if (approval) return approval;
         await loadContexts(targetId);
@@ -324,6 +340,7 @@ export function buildAttackGraphTools(sessionId: string, targetId: string) {
       inputSchema: z.object({}),
       execute: async () => {
         checkCancellation();
+        await loadGraph();
         const chains = findChains(currentGraph);
         const chainDetails = chains.map(chain => {
           const lastNode = chain[chain.length - 1];

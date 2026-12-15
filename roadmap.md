@@ -24,5 +24,6 @@
 # Self-hosted installation and advanced-tool repairs
 - [x] Repair password initialization, read-only mount nesting, and low-memory dashboard build configuration.
 - [x] Register advanced tools, persist graphs through existing storage, and enforce proof/approval safeguards.
-- [ ] Verify regression tests and self-hosted role initialization locally.
+- [x] Verify 53 regression tests, self-hosted role logins in an isolated database, controlled two-account sweep, and persisted graph readback.
+- [x] Resolve tool-registration and transient-network monitoring findings; leave VPS sign-in finding open until real sign-up is verified.
 - [ ] Verify real VPS sign-up and controlled scan start/abort (requires access to the user's VPS).
