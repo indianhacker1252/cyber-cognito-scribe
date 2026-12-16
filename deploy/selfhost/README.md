@@ -1,6 +1,6 @@
 # CyberScope self-hosted repair package
 
-This source package runs the dashboard, database, sign-in, API, functions, and runner on your VPS. It does not use Lovable Cloud credits in self-hosted mode. Your Gemini provider may have its own charges and quotas.
+This source update repairs an existing CyberScope full-stack installation on your VPS; it is not a fresh-install bundle. It does not use Lovable Cloud credits in self-hosted mode. Your Gemini provider may have its own charges and quotas.
 
 ## What changed
 
@@ -20,7 +20,7 @@ Back up the VPS/database volume first. Keep the original `.env`; do not regenera
 Copy this archive to your home directory using SCP from your Windows PowerShell session. Replace the key path and VPS address with your own:
 
 ```powershell
-scp -i "C:\path\to\your-key.key" cyberscope-selfhost-v2.tar.gz ubuntu@YOUR_VPS_IP:~/
+scp -i "C:\path\to\your-key.key" cyberscope-selfhost-update-v2.tar.gz ubuntu@YOUR_VPS_IP:~/
 ```
 
 Then run these commands in the SSH terminal:
@@ -30,7 +30,7 @@ cd ~/cyberscope
 cp -p .env ../cyberscope.env.backup
 chmod 600 ../cyberscope.env.backup
 cd ~
-tar -xzf cyberscope-selfhost-v2.tar.gz
+tar -xzf cyberscope-selfhost-update-v2.tar.gz
 cd ~/cyberscope
 bash setup.sh
 sudo docker compose ps
@@ -41,18 +41,9 @@ Extraction preserves the existing `.env` because no `.env` is included in this a
 
 If administrator authentication fails, the installer stops without deleting data. Restore the original database password in the original configuration or recover the administrator credentials; changing service-role passwords cannot bypass an unknown administrator password. Do not share your `.env` or passwords in chat.
 
-## Fresh installation
+## Open the dashboard
 
-```bash
-cd ~
-tar -xzf cyberscope-selfhost-v2.tar.gz
-cd cyberscope
-bash setup.sh
-```
-
-The installer requests your public dashboard URL and Gemini key. Allow port 80 through the VPS and Oracle firewalls if accessing the public dashboard. Use HTTPS before transmitting real account credentials over the public network.
-
-Open the dashboard from a browser on your Windows computer, not inside the SSH terminal. After signing up, use the administrator command printed by the installer. Test scanning only against an application you own or are authorized to test, using dedicated test accounts.
+Open the dashboard from a browser on your Windows computer, not inside the SSH terminal. Keep the public URL originally configured in your installation. Use HTTPS before transmitting real account credentials over the public network. After signing up, use the administrator command printed by the installer. Test scanning only against an application you own or are authorized to test, using dedicated test accounts.
 
 ## Verification status
 

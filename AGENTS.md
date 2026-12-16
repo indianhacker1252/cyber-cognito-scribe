@@ -11,3 +11,4 @@
 - **Self-hosted database role setup runs at image initialization and is verified before Auth starts.** Read the password explicitly into psql, fail on permission errors, use bounded health checks, and never erase existing volumes to repair credentials.
 - **Advanced runtime tools share the normal cancellation guard and cleanup lifecycle.** Persist session graphs under distinct world-model keys, keep cross-context sweeps read-only, and require a matching human-reviewed request for active browser/chain proofs; HTTP success and reflected scripts are not proof.
 - **Pin the runner Playwright package to its Docker browser image version.** Matching versions prevents missing-browser failures after dependency installation.
+- **Self-hosted update archives are source-only overlays for an existing installation.** Keep dashboard source/migrations in place, exclude secrets and generated output, and never replace database volumes or `.env` during extraction.
