@@ -1,6 +1,7 @@
 // Job queue worker — replaces the 50s edge timeout cap.
 // pg_cron pings this every minute; it picks up to N queued jobs and dispatches
 // them to the appropriate edge function (fire-and-forget with attempt tracking).
+import { scannerFailure } from "./outcome.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -167,6 +168,8 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
         } catch {
           /* ignore */
         }
+        const failure = scannerFailure(body);
+        if (failure) return { ok: false, error: failure, result: body };
         return { ok: true, result: { acked: true, status: r.status, body } };
       }
       const text = await r.text();
@@ -176,7 +179,8 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
       } catch {
         /* ignore */
       }
-      return { ok: true, result: body };
+      const failure = scannerFailure(body);
+      return failure ? { ok: false, error: failure, result: body } : { ok: true, result: body };
     }
     const text = await r.text().catch(() => "");
     let body: any = text;
@@ -193,8 +197,8 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
     // tick won't re-dispatch because we mark it done.
     if (/timed out/i.test(msg) && job.job_type in ACK_TIMEOUT_MS) {
       return {
-        ok: true,
-        result: { acked: false, soft_success: true, note: "dispatch ack timed out — function continues in background" },
+        ok: false, error: "execution_outcome_unknown: dispatch timed out; review before retry",
+        result: { acked: false, uncertain: true },
       };
     }
     return { ok: false, error: msg };
@@ -239,6 +243,22 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const supa = db();
+    const runtimeSecret = Deno.env.get("RUNTIME_SECRET");
+    const bearer = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+    let authorized = (!!runtimeSecret && req.headers.get("x-runtime-secret") === runtimeSecret)
+      || (!!SERVICE_KEY && bearer === SERVICE_KEY);
+    if (!authorized && bearer) {
+      const { data: { user } } = await supa.auth.getUser(bearer);
+      if (user) {
+        const { data } = await supa.rpc("has_role", { _user_id: user.id, _role: "admin" });
+        authorized = data === true;
+      }
+    }
+    if (!authorized) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const requestBody = await req.json().catch(() => ({}));
+    if (!requestBody || typeof requestBody !== "object" || Array.isArray(requestBody) || Object.keys(requestBody).length) {
+      return new Response(JSON.stringify({ error: "expected empty object" }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     await sweepStuck(supa).catch(() => {});
 
     // 🛑 Defensive gate: drop mythos_step jobs whose run is not 'running'.

@@ -12,3 +12,5 @@
 - **Advanced runtime tools share the normal cancellation guard and cleanup lifecycle.** Persist session graphs under distinct world-model keys, keep cross-context sweeps read-only, and require a matching human-reviewed request for active browser/chain proofs; HTTP success and reflected scripts are not proof.
 - **Pin the runner Playwright package to its Docker browser image version.** Matching versions prevents missing-browser failures after dependency installation.
 - **Self-hosted update archives are source-only overlays for an existing installation.** Keep dashboard source/migrations in place, exclude secrets and generated output, and never replace database volumes or `.env` during extraction.
+
+- **Self-hosted supervision runs in a separate watcher container with independent dispatch and AI loops.** Store review reservations and decisions in scan_logs, feed agent_events back into prepareStep, and permit only bounded, explicit pre-execution retries; unknown outcomes, active proofs and replacement sessions remain human-reviewed.

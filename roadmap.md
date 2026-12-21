@@ -27,3 +27,8 @@
 - [x] Verify 53 regression tests, self-hosted role logins in an isolated database, controlled two-account sweep, and persisted graph readback.
 - [x] Resolve tool-registration and transient-network monitoring findings; leave VPS sign-in finding open until real sign-up is verified.
 - [ ] Verify real VPS sign-up and controlled scan start/abort (requires access to the user's VPS).
+
+# Parallel AI watcher
+- [ ] Add bounded supervision, durable AI feedback and truthful dispatch results.
+- [ ] Run watcher regressions and package a non-destructive VPS update.
+- [ ] Verify watcher and scan together on the real VPS (requires user installation).

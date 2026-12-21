@@ -8,6 +8,8 @@ import { safeFetch } from "../_shared/safe-fetch.ts";
 import { proxyRuntimeAI } from "./ai-proxy.ts";
 
 const ALLOWED_TABLES = new Set([
+  "scan_jobs",
+  "scan_logs",
   "agent_sessions",
   "agent_events",
   "tool_invocations",
@@ -26,6 +28,8 @@ const ALLOWED_RPCS = new Set(["claim_agent_session", "merge_world_model"]);
 
 // table -> allowed write ops
 const WRITE_RULES: Record<string, Set<string>> = {
+  scan_jobs: new Set(["update"]),
+  scan_logs: new Set(["insert"]),
   agent_sessions: new Set(["insert", "update"]),
   agent_events: new Set(["insert"]),
   tool_invocations: new Set(["insert"]),

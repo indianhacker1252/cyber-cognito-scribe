@@ -85,7 +85,7 @@ sudo docker compose up -d --build
 echo "[4/4] Checking..."
 wait_for "sign-in HTTP health" curl --fail --silent --max-time 5 http://127.0.0.1/auth/v1/health
 wait_for "data API" curl --fail --silent --max-time 5 -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1/rest/v1/
-for service in db auth rest functions gateway agent; do
+for service in db auth rest functions gateway agent watcher; do
   state=$(sudo docker inspect --format '{{.State.Status}}' "$(sudo docker compose ps -q "$service")")
   if [ "$state" != running ]; then echo "$service is $state; installation incomplete." >&2; exit 1; fi
 done

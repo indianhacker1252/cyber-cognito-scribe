@@ -92,5 +92,18 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
 
+  watcher:
+    build: ./app/runtime
+    command: ["tsx", "src/watcher-main.ts"]
+    restart: unless-stopped
+    depends_on: [gateway]
+    environment:
+      SUPABASE_URL: http://gateway
+      RUNTIME_SECRET: ${RUNTIME_SECRET}
+      SELFHOST_AI: gemini
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      WATCHER_MODE: ${WATCHER_MODE:-safe}
+
 volumes:
   dbdata:
