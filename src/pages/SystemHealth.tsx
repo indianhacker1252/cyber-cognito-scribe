@@ -6,6 +6,7 @@ import { Progress } from "@/components/ui/progress";
 import { Activity, Wifi, WifiOff, RefreshCw, Trash2, TestTube2, StopCircle, ListChecks } from "lucide-react";
 import { toast } from "sonner";
 import { useState } from "react";
+import { WatcherStatus } from "@/components/WatcherStatus";
 
 interface ScanJob {
   id: string;
@@ -202,6 +203,7 @@ export default function SystemHealth() {
 
   return (
     <div className="space-y-6">
+      <WatcherStatus />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold font-mono text-primary text-glow-green">System Health</h1>

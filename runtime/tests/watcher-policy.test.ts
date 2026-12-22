@@ -11,3 +11,10 @@ describe('watcher safety rules', () => {
   it('missing proof means review, not false-positive or confirmation', () => { expect(proofNeedsReview({proof_tier:'candidate'})).toBe(true); expect(proofNeedsReview({proof_tier:'proven',validation_status:'confirmed',hard_evidence:{dialog:'marker'}})).toBe(false); });
   it('rejects arbitrary AI actions and malformed output', () => { expect(parseAdvice('[{"action":"shell","subject_id":"1","reason":"install"}]')).toEqual([]); expect(parseAdvice('not json')).toEqual([]); expect(parseAdvice('[{"action":"guidance","subject_id":"1","reason":"change approach"}]')).toHaveLength(1); });
 });
+
+it('actual scanner worker classifies false-success JSON', async () => {
+  const { scannerFailure } = await import('../../supabase/functions/scan-job-worker/outcome.ts');
+  expect(scannerFailure({error:'provider model missing'})).toBe('provider model missing');
+  expect(scannerFailure({success:false})).toBeTruthy();
+  expect(scannerFailure({ok:true,accepted:true})).toBeNull();
+});

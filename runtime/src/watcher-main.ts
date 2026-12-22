@@ -8,7 +8,7 @@ const shutdown=new AbortController();
 process.on('SIGTERM',()=>{stopped=true;shutdown.abort();});
 process.on('SIGINT',()=>{stopped=true;shutdown.abort();});
 const mode=process.env.WATCHER_MODE==='suggest'?'suggest':'safe';
-const pause=(ms:number)=>new Promise<void>(resolve=>{const timer=setTimeout(resolve,ms);shutdown.signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});
+const pause=(ms:number)=>new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);shutdown.signal.removeEventListener('abort',done);resolve();};const timer=setTimeout(done,ms);shutdown.signal.addEventListener('abort',done,{once:true});if(stopped)done();});
 console.log(`[watcher] started mode=${mode}; dispatcher and supervisor run independently`);
 const advise=async(snapshot:unknown)=>{
   // The VPS owner supplies their existing Gemini key; no additional Cloud inference.

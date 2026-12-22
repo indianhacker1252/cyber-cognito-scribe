@@ -110,7 +110,7 @@ const ACK_TIMEOUT_MS: Record<string, number> = {
   ai_intrude: 25000,
 };
 
-const DEFAULT_TIMEOUT_MS = 90000;
+const DEFAULT_TIMEOUT_MS = 25000;
 
 async function getScanAiProvider(supa: any, targetId: string): Promise<string> {
   const { data } = await supa.from("target_workspaces").select("scan_ai_provider").eq("id", targetId).maybeSingle();
@@ -128,7 +128,7 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
       .select("id", { count: "exact", head: true })
       .eq("target_id", job.target_id)
       .eq("job_type", job.job_type)
-      .eq("status", "running");
+      .eq("status", "running").neq("id", job.id);
     if ((count ?? 0) > 0) {
       // Defer 30s instead of running duplicate
       await supa
@@ -215,7 +215,7 @@ async function sweepStuck(supa: any) {
     .lt("started_at", cutoff)
     .limit(20);
   for (const j of stuck || []) {
-    const isFinal = j.attempts >= j.max_attempts;
+    const isFinal = true; // Stale execution has an unknown outcome; do not replay.
     await supa
       .from("scan_jobs")
       .update({
@@ -293,7 +293,7 @@ Deno.serve(async (req) => {
       console.log(`circuit_breaker tripped: deleted ${mythosQueued} mythos_step jobs`);
     }
 
-    const limit = 5;
+    const limit = 1;
     const { data: jobs } = await supa
       .from("scan_jobs")
       .select("*")
@@ -378,6 +378,10 @@ Deno.serve(async (req) => {
       }
 
       const out = await runJob(job);
+      if (out.result?.deferred) {
+        results.push({ id: job.id, deferred: true });
+        continue;
+      }
 
       // Hard-stop on AI credit exhaustion — write sentinel so other jobs/UI react.
       if (detectCreditExhaustion(out.result, out.error)) {
@@ -402,7 +406,7 @@ Deno.serve(async (req) => {
             completed_at: new Date().toISOString(),
             result: out.result || {},
           })
-          .eq("id", job.id);
+          .eq("id", job.id).eq("status", "running");
 
         // 🔖 Universal OWASP checklist progress: every completed job marks the
         // checks belonging to its scanner module as "attempted" (unless already
@@ -747,7 +751,7 @@ Deno.serve(async (req) => {
           }
         }
       } else {
-        const isFinal = job.attempts + 1 >= job.max_attempts;
+        const isFinal = job.attempts + 1 >= job.max_attempts || !/^pre_execution:(429|503)\b/.test(out.error || "");
         await supa
           .from("scan_jobs")
           .update({
@@ -756,7 +760,7 @@ Deno.serve(async (req) => {
             next_run_at: new Date(Date.now() + 60_000 * Math.pow(2, job.attempts)).toISOString(),
             completed_at: isFinal ? new Date().toISOString() : null,
           })
-          .eq("id", job.id);
+          .eq("id", job.id).eq("status", "running");
         await supa
           .from("scan_logs")
           .insert({
