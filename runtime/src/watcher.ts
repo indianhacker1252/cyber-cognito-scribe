@@ -4,7 +4,7 @@ export type WatcherDependencies = { store: typeof db; advise: (snapshot: unknown
 async function checked(query: PromiseLike<any>) { const r = await query; if(r.error) throw new Error(r.error.message); return r.data || []; }
 export async function watcherTick(deps: WatcherDependencies) {
   const {store, mode} = deps;
-  const jobs: Job[] = await checked(store.from('scan_jobs').select('id,target_id,job_type,status,attempts,max_attempts,error_message,result,created_at,started_at').in('status',['failed','queued','running']).order('created_at',{ascending:false}).limit(80));
+  const jobs: Job[] = await checked(store.from('scan_jobs').select('id,target_id,job_type,status,attempts,max_attempts,error_message,result,created_at,started_at').in('status',['failed','queued','running','done']).order('created_at',{ascending:false}).limit(80));
   const sessions: any[] = await checked(store.from('agent_sessions').select('id,target_id,status,steps_taken,last_heartbeat,started_at,metadata').eq('status','running').limit(20));
   const targets = [...new Set([...jobs.map(j=>j.target_id), ...sessions.map(s=>s.target_id)])];
   if (!targets.length) return {idle:true};
@@ -32,7 +32,7 @@ export async function watcherTick(deps: WatcherDependencies) {
   if(previous.length) return {deduped:true,targetId};
   // Persist BEFORE inference: crash or unknown outcome must not replay the AI request.
   await log(reservation,{kind:'watcher_review_started',mode});
-  const snapshot = {target_id:targetId,jobs:targetJobs.map(j=>({id:j.id,status:j.status,type:j.job_type,attempts:j.attempts,error:redact(j.error_message||'')})), sessions:targetSessions.map(s=>({id:s.id,status:s.status,steps:s.steps_taken})),uncertain_findings:uncertain, observations:recent.map(e=>({session_id:e.session_id,kind:e.kind,summary:redact(JSON.stringify(e.payload))}))};
+  const snapshot = {target_id:targetId,jobs:targetJobs.map(j=>({id:j.id,status:j.status,type:j.job_type,attempts:j.attempts,error:redact(j.error_message||''),dispatch_uncertain:!!(j.result && (typeof j.result==='object') && ((j.result as any).soft_success || (j.result as any).uncertain || (j.result as any).body?.error))})), sessions:targetSessions.map(s=>({id:s.id,status:s.status,steps:s.steps_taken})),uncertain_findings:uncertain, observations:recent.map(e=>({session_id:e.session_id,kind:e.kind,tool:String(e.payload?.tool||''),error:e.kind==='error'?redact(String(e.payload?.msg||'execution error')):undefined}))};
   let advice;
   try { advice=parseAdvice(await deps.advise(snapshot)); }
   catch(e) { await log('Watcher AI unavailable; backend continues independently',{kind:'watcher_ai_error',error:redact(String(e))}); return {aiUnavailable:true,targetId}; }

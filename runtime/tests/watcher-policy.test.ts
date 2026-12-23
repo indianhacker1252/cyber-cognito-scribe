@@ -17,4 +17,5 @@ it('actual scanner worker classifies false-success JSON', async () => {
   expect(scannerFailure({error:'provider model missing'})).toBe('provider model missing');
   expect(scannerFailure({success:false})).toBeTruthy();
   expect(scannerFailure({ok:true,accepted:true})).toBeNull();
+  expect(scannerFailure('__unread_ack__')).toContain('execution_outcome_unknown');
 });

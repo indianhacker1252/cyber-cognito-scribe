@@ -102,7 +102,7 @@ services:
       RUNTIME_SECRET: ${RUNTIME_SECRET}
       SELFHOST_AI: gemini
       GEMINI_API_KEY: ${GEMINI_API_KEY}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL}
       WATCHER_MODE: ${WATCHER_MODE:-safe}
 
 volumes:

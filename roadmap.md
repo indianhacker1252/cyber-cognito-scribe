@@ -29,6 +29,6 @@
 - [ ] Verify real VPS sign-up and controlled scan start/abort (requires access to the user's VPS).
 
 # Parallel AI watcher
-- [ ] Add bounded supervision, durable AI feedback and truthful dispatch results.
-- [ ] Run watcher regressions and package a non-destructive VPS update.
+- [x] Add bounded supervision, durable AI feedback and truthful dispatch results.
+- [x] Run watcher regressions (69 passed), check the watcher panel with isolated browser data and package a non-destructive VPS update.
 - [ ] Verify watcher and scan together on the real VPS (requires user installation).

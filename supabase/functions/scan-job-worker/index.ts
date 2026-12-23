@@ -153,15 +153,15 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
       body: JSON.stringify({ targetId: job.target_id, scanAiProvider, ...modePayload, ...job.payload }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    // For known long-running types, ANY 2xx is success — don't drain body.
+    // Parse scanner acknowledgements; transport success alone is not execution success.
     const isAckType = job.job_type in ACK_TIMEOUT_MS;
     if (r.ok) {
       if (isAckType) {
-        // best-effort body read but don't block long; ignore parse errors
+        // Unreadable acknowledgements have unknown execution outcomes.
         const text = await Promise.race([
           r.text(),
-          new Promise<string>((resolve) => setTimeout(() => resolve("{}"), 2000)),
-        ]).catch(() => "{}");
+          new Promise<string>((resolve) => setTimeout(() => resolve("__unread_ack__"), 2000)),
+        ]).catch(() => "__unread_ack__");
         let body: any = text;
         try {
           body = JSON.parse(text);
@@ -192,9 +192,7 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
     return { ok: false, error: `HTTP ${r.status}`, result: body };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "err";
-    // Treat ack-timeout on long-running types as soft-success: the function
-    // likely accepted the work and is running in background; the next worker
-    // tick won't re-dispatch because we mark it done.
+    // A timeout may have delivered work. Keep it uncertain, never replay blindly.
     if (/timed out/i.test(msg) && job.job_type in ACK_TIMEOUT_MS) {
       return {
         ok: false, error: "execution_outcome_unknown: dispatch timed out; review before retry",
@@ -206,7 +204,7 @@ async function runJob(job: any): Promise<{ ok: boolean; result?: any; error?: st
 }
 
 async function sweepStuck(supa: any) {
-  // Any job marked running >10min is presumed dead → requeue or fail.
+  // Stale execution is uncertain: stop for review, never automatically replay.
   const cutoff = new Date(Date.now() - 10 * 60_000).toISOString();
   const { data: stuck } = await supa
     .from("scan_jobs")
