@@ -22,9 +22,12 @@ export function pickProvider(provider: string, model: string) {
     });
     return p(model.replace(/^openai\//, ""));
   }
+  // Self-hosted mode: no cloud AI gateway exists, so Gemini and cloud-model sessions run on the
+  // model verified for the VPS key (see ensureGeminiModel), not the dashboard's default name.
+  if (process.env.SELFHOST_AI === "gemini" && (provider === "gemini" || provider === "lovable" || !provider)) {
+    return gemini(process.env.GEMINI_MODEL || "gemini-flash-latest");
+  }
   if (provider === "gemini") return gemini(model);
-  // Self-hosted mode: no cloud AI gateway exists, so cloud-model sessions run on the VPS Gemini key.
-  if (process.env.SELFHOST_AI === "gemini") return gemini(process.env.GEMINI_MODEL || "gemini-2.5-flash");
   // default: lovable gateway
   const baseURL = process.env.SUPABASE_URL;
   const secret = process.env.RUNTIME_SECRET;

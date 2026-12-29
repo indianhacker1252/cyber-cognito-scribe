@@ -1,5 +1,6 @@
 import { claimSession, updateSession, acknowledgeSessionStop, type Session } from "./db.js";
 import { runSession, closeBrowser } from "./operator.js";
+import { ensureGeminiModel } from "./gemini-model.js";
 
 const HOST = process.env.RUNTIME_HOST_ID ?? `host-${Math.random().toString(36).slice(2, 8)}`;
 const POLL = Number(process.env.POLL_INTERVAL_MS ?? 3000);
@@ -41,4 +42,5 @@ async function loop() {
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
 
+await ensureGeminiModel();
 loop().catch((e) => { console.error("fatal", e); process.exit(1); });
