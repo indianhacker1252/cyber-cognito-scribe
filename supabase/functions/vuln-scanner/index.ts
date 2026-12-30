@@ -1458,7 +1458,21 @@ serve(async (req) => {
     await log(db, targetId, taskId, "info", "🔬 Comprehensive OWASP Top 10 vulnerability scan started");
 
     // ── Fetch endpoints ──
-    const { data: endpoints } = await db.from("discovered_endpoints").select("*").eq("target_id", targetId).limit(120);
+    let { data: endpoints } = await db.from("discovered_endpoints").select("*").eq("target_id", targetId).limit(120);
+
+    // Recon may still be running (or was stopped) — fall back to the live hosts it
+    // already stored instead of failing the whole OWASP phase.
+    if (!endpoints || endpoints.length === 0) {
+      const { data: assets } = await db.from("scan_assets").select("base_url").eq("target_id", targetId).eq("is_dead", false).limit(30);
+      const scheme = (target as any).resolved_protocol || "https";
+      const seedUrls = [...new Set([`${scheme}://${target.domain}/`, ...(assets || []).map((a: any) => a.base_url).filter(Boolean)])];
+      if (target.domain && seedUrls.length > 0) {
+        const seedRows = seedUrls.map((url) => ({ target_id: targetId, url, method: "GET", parameters: {}, headers: { source: "live-host-fallback" } }));
+        await db.from("discovered_endpoints").insert(seedRows);
+        ({ data: endpoints } = await db.from("discovered_endpoints").select("*").eq("target_id", targetId).limit(120));
+        await log(db, targetId, taskId, "info", `No crawled endpoints yet — scanning ${seedUrls.length} live host(s) found by recon`);
+      }
+    }
 
     if (!endpoints || endpoints.length === 0) {
       await log(db, targetId, taskId, "error", "No endpoints found — run recon first");
@@ -1466,8 +1480,8 @@ serve(async (req) => {
         .from("agent_tasks")
         .update({ status: "failed", result: { error: "No endpoints" } })
         .eq("id", taskId);
-      return new Response(JSON.stringify({ error: "No endpoints discovered. Run recon first." }), {
-        status: 400,
+      return new Response(JSON.stringify({ ok: false, error: "No endpoints discovered. Run recon first." }), {
+        status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

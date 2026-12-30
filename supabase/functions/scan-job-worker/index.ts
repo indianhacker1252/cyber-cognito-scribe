@@ -473,8 +473,10 @@ Deno.serve(async (req) => {
           /* ignore */
         }
 
+        // A skipped duplicate recon is not a finished recon: the running one advances the pipeline.
+        const reconSkipped = job.job_type === "recon" && !!out.result?.body?.skipped;
         // Mark recon phase complete so the arbiter can advance the pipeline.
-        if (job.job_type === "recon") {
+        if (job.job_type === "recon" && !reconSkipped) {
           await supa
             .from("scan_phase_state")
             .upsert(
@@ -500,7 +502,7 @@ Deno.serve(async (req) => {
         // ── Post-phase fan-out: ensure the chain keeps moving even if a
         // module forgets to enqueue the next stage. Idempotent: scan_jobs
         // unique index + per-type "running" check prevents duplicates.
-        if (job.job_type === "recon") {
+        if (job.job_type === "recon" && !reconSkipped) {
           try {
             const { data: tgt } = await supa
               .from("target_workspaces")

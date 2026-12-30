@@ -804,8 +804,51 @@ serve(async (req) => {
       });
     }
 
+    // One recon per target at a time: overlapping runs restarted the pipeline
+    // and raced each other before any endpoints were saved.
+    const recentCutoff = new Date(Date.now() - 4 * 60_000).toISOString();
+    const { data: runningRecon } = await db
+      .from("agent_tasks")
+      .select("id")
+      .eq("target_id", targetId)
+      .eq("task_type", "reconnaissance")
+      .eq("status", "running")
+      .gte("created_at", recentCutoff)
+      .limit(1);
+    if (runningRecon && runningRecon.length > 0) {
+      return new Response(
+        JSON.stringify({ ok: true, skipped: true, reason: "recon_already_running", taskId: runningRecon[0].id }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     const resolved = await resolveTargetProtocol(domain, 3000);
     const SCHEME = resolved.scheme;
+
+    // Endpoints saved so far in this run (url|METHOD) — lets us checkpoint early
+    // without inserting duplicates at the end.
+    const savedEndpointKeys = new Set<string>();
+    const saveEndpoints = async (rows: Array<{ url: string; method: string; params: Record<string, unknown>; source: string }>) => {
+      const fresh = rows.filter((r) => {
+        const k = `${r.url}|${(r.method || "GET").toUpperCase()}`;
+        if (!r.url || savedEndpointKeys.has(k)) return false;
+        savedEndpointKeys.add(k);
+        return true;
+      });
+      let n = 0;
+      for (let i = 0; i < fresh.length; i += 100) {
+        const batch = fresh.slice(i, i + 100).map((r) => ({
+          target_id: targetId,
+          url: r.url,
+          method: (r.method || "GET").toUpperCase(),
+          parameters: r.params,
+          headers: { source: r.source },
+        }));
+        const { error } = await db.from("discovered_endpoints").insert(batch);
+        if (!error) n += batch.length;
+      }
+      return n;
+    };
 
     const { data: task } = await db
       .from("agent_tasks")
@@ -1018,6 +1061,34 @@ serve(async (req) => {
         sampleJsFiles: allJsFiles.slice(0, 10),
       },
     );
+
+    // Checkpoint: save crawled pages and forms now, so attack modules have
+    // endpoints even if a later step (JS analysis, AI) is slow or stopped.
+    {
+      const early: Array<{ url: string; method: string; params: Record<string, unknown>; source: string }> = [];
+      for (const spUrl of allSpiderUrls) {
+        try {
+          const u = new URL(spUrl);
+          const params: Record<string, string> = {};
+          u.searchParams.forEach((v, k) => (params[k] = v));
+          u.hash = "";
+          u.search = "";
+          early.push({ url: u.toString(), method: "GET", params, source: "spider" });
+        } catch {
+          /* skip */
+        }
+      }
+      for (const form of allForms) {
+        const params: Record<string, string> = {};
+        for (const input of form.inputs) params[input] = "test";
+        if (form.action) early.push({ url: form.action, method: form.method || "GET", params, source: "spider-form" });
+      }
+      early.push({ url: `${SCHEME}://${domain}/`, method: "GET", params: {}, source: "root" });
+      const saved = await saveEndpoints(early);
+      if (saved > 0) {
+        await log(db, targetId, taskId, "action", `💾 Checkpoint: saved ${saved} crawled endpoints for attack modules`);
+      }
+    }
 
     // ── Step 5: JS File Analysis — Extract secrets, API endpoints, hidden params ──
     await log(
@@ -1271,12 +1342,17 @@ serve(async (req) => {
       headers: { source: info.source },
     }));
 
-    let insertedCount = 0;
-    for (let i = 0; i < endpoints.length; i += 100) {
-      const batch = endpoints.slice(i, i + 100);
-      const { error: insertErr } = await db.from("discovered_endpoints").insert(batch);
-      if (!insertErr) insertedCount += batch.length;
-    }
+    const checkpointed = savedEndpointKeys.size;
+    const insertedCount =
+      checkpointed +
+      (await saveEndpoints(
+        endpoints.map((e) => ({
+          url: e.url,
+          method: e.method,
+          params: e.parameters as Record<string, unknown>,
+          source: String((e.headers as any)?.source || "recon"),
+        })),
+      ));
 
     await log(db, targetId, taskId, "result", `Ingested ${insertedCount} unique endpoints into database`, {
       sampleEndpoints: endpoints
