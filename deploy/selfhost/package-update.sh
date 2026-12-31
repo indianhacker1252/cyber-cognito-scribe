@@ -38,8 +38,8 @@ case "${1:-stage}" in
   archive)
     [ -d "$STAGE" ] || stage
     inspect
-    tar -czf /tmp/cyberscope-selfhost-watcher-v3.tar.gz -C "$STAGE" cyberscope
-    tar -tzf /tmp/cyberscope-selfhost-watcher-v3.tar.gz
+    tar -czf /tmp/cyberscope-selfhost-update-v4.tar.gz -C "$STAGE" cyberscope
+    tar -tzf /tmp/cyberscope-selfhost-update-v4.tar.gz
     ;;
   *) echo 'Usage: package-update.sh stage|inspect|archive' >&2; exit 1 ;;
 esac

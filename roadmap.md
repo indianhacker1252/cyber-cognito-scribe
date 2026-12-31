@@ -32,3 +32,7 @@
 - [x] Add bounded supervision, durable AI feedback and truthful dispatch results.
 - [x] Run watcher regressions (69 passed), check the watcher panel with isolated browser data and package a non-destructive VPS update.
 - [ ] Verify watcher and scan together on the real VPS (requires user installation).
+
+# Scan stopping on VPS
+- [x] Raise self-hosted scanner CPU/memory limits, checkpoint recon endpoints, block duplicate recon, OWASP fallback to live hosts, auto-pick an available Gemini model (77 tests pass).
+- [ ] Verify a full scan on the real VPS (requires user installing v4).

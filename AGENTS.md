@@ -14,3 +14,5 @@
 - **Self-hosted update archives are source-only overlays for an existing installation.** Keep dashboard source/migrations in place, exclude secrets and generated output, and never replace database volumes or `.env` during extraction.
 
 - **Self-hosted supervision runs in a separate watcher container with independent dispatch and AI loops.** Store review reservations and decisions in scan_logs, feed agent_events back into prepareStep, and permit only bounded, explicit pre-execution retries; unknown outcomes, active proofs and replacement sessions remain human-reviewed.
+- **Self-hosted function router sets explicit worker CPU/memory limits.** The edge-runtime default (2s CPU) silently kills HTML/JS-heavy scanners; recon also checkpoints endpoints early so later phases never start empty.
+- **Self-hosted AI resolves its Gemini model from the owner's key at startup.** Retired names break sessions; pick the configured model if listed, else the newest stable Flash, and log the choice.
